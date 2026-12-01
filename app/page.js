@@ -5,6 +5,7 @@ import { useState, useEffect } from "react";
 import Subscribe from "@UTILS/subscribe";
 import Button from "@UTILS/button";
 import SmartImage from "./components/SmartImage";
+import PendulumHero from "./components/PendulumHero";
 import DynamicPaintLogo3D from "./components/DynamicPaintLogo3D";
 import CPTICD10HeroBackground from "./components/CPTICD10HeroBackground";
 import RevenueCalculator from "./components/revenue-calculator.jsx";
@@ -15,6 +16,20 @@ import AIProcessFlow from "./components/AIProcessFlow";
 import ReelsShowcase from "./components/ReelsShowcase";
 import PricingComparisonBlock from "./components/PricingComparisonBlock";
 import MiamiSpecialtyServicesSection from "./components/MiamiSpecialtyServicesSection";
+
+const MBMB_PENDULUM_QUESTIONS = [
+  { text: "Denied claims piling?", link: "/for-providers" },
+  { text: "Underpaid by payers?", link: "/services/pre-submission-scrutiny" },
+  { text: "Messy PI bills?", link: "/for-attorneys" }
+];
+
+const MBMB_PENDULUM_COLORS = {
+  bg: "#060d18",
+  bg2: "#0066CC",
+  ink: "#38bdf8",
+  paper: "#ffffff",
+  tile: "#0a1628"
+};
 
 const faqs = [
   {
@@ -298,8 +313,57 @@ export default function Home() {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }}
       />
 
+      {/* ===== INTERACTIVE 3D WEBGL PENDULUM WIPER HERO ===== */}
+      <PendulumHero
+        questions={MBMB_PENDULUM_QUESTIONS}
+        answer="We recover it."
+        answerLink="/consultation"
+        colors={MBMB_PENDULUM_COLORS}
+        cordColor="#00A8E8"
+        wipe={true}
+        speed={1}
+        tileScale={1.05}
+        letters="MB"
+        logo="/mbmb-white.png"
+        uppercase={true}
+        font="'Montserrat', 'Open Sans', system-ui, sans-serif"
+        tracking="-0.035em"
+      >
+        <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#060d18]/90 border border-[#00A8E8]/50 backdrop-blur-md shadow-lg">
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+          <span className="text-[10px] sm:text-xs font-bold tracking-[0.14em] uppercase text-white">
+            AAPC-Certified Coders · 5.6%–10% of Collected · 4.9 ★ Google
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-2.5">
+          <Link
+            href="/consultation"
+            className="px-4 sm:px-5 py-2.5 rounded-full bg-[#00A8E8] hover:bg-[#38bdf8] text-[#060d18] font-extrabold text-xs sm:text-sm tracking-wide inline-flex items-center gap-2 shadow-[0_8px_30px_rgba(0,0,0,0.45)] transition-all whitespace-nowrap"
+          >
+            <span>Free 48h 20-Claim Audit</span>
+            <span aria-hidden="true">&rarr;</span>
+          </Link>
+
+          <Link
+            href="/for-attorneys"
+            className="px-4 py-2.5 rounded-full bg-[#060d18]/90 hover:bg-[#0a1628] border border-white/25 text-white font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 backdrop-blur-md shadow-lg transition-all whitespace-nowrap"
+          >
+            <span>⚖️ 72h Legal Bill Chronology</span>
+          </Link>
+
+          <a
+            href="#hero-offer"
+            className="px-3.5 py-2.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-slate-100 font-semibold text-xs inline-flex items-center gap-1 backdrop-blur-md transition-all whitespace-nowrap"
+          >
+            <span>Details &amp; ROI</span>
+            <span aria-hidden="true">&darr;</span>
+          </a>
+        </div>
+      </PendulumHero>
+
       {/* ===== HERO SECTION (SPLIT: OFFER ON LEFT, DYNAMIC 3D PAINT LOGO & LETTERS ON RIGHT) ===== */}
-      <section className="relative flex flex-col justify-center items-center bg-[#030508] overflow-hidden pt-10 pb-16 lg:pt-14 lg:pb-20">
+      <section id="hero-offer" className="relative flex flex-col justify-center items-center bg-[#030508] overflow-hidden pt-10 pb-16 lg:pt-14 lg:pb-20 scroll-mt-24">
         {/* Executive Ambient Aurora & Glassmorphic Claim Cards background */}
         <div className="absolute inset-0 w-full h-full" style={{ zIndex: 0 }}>
           <CPTICD10HeroBackground />
