@@ -412,10 +412,10 @@ export function createPendulum(el, options = {}) {
         const py = calcPivotY();
         const len = tb.b + 1.05 * tp - py;
         const neededAngle = Math.atan(
-          (Math.max(W / 2 - tb.l, tb.r - W / 2) + (isMobile ? 12 : 26)) / (tb.t - py)
+          (Math.max(W / 2 - tb.l, tb.r - W / 2) + (isMobile ? 22 : 48)) / (tb.t - py)
         );
         const safeAngle = Math.asin(
-          Math.min(0.98, (W / 2 - tp * (isMobile ? 0.5 : 0.75)) / len)
+          Math.min(0.98, (W / 2 - tp * (isMobile ? 0.42 : 0.62)) / len)
         );
         const foot = el.querySelector('.pd-foot');
         const footTop = foot
@@ -442,11 +442,11 @@ export function createPendulum(el, options = {}) {
     pivot = { x: W / 2, y: calcPivotY() };
     const targetLen = box.b + 1.05 * tilePx - pivot.y;
     let targetAngle = Math.atan(
-      (Math.max(W / 2 - box.l, box.r - W / 2) + (isMobile ? 12 : 26)) / (box.t - pivot.y)
+      (Math.max(W / 2 - box.l, box.r - W / 2) + (isMobile ? 22 : 48)) / (box.t - pivot.y)
     );
     targetAngle = Math.min(
       targetAngle,
-      Math.asin(Math.min(0.98, (W / 2 - tilePx * (isMobile ? 0.5 : 0.75)) / targetLen))
+      Math.asin(Math.min(0.98, (W / 2 - tilePx * (isMobile ? 0.42 : 0.62)) / targetLen))
     );
 
     cordLen = snap || !cordLen ? targetLen : cordLen + (targetLen - cordLen) * 0.15;
@@ -482,7 +482,6 @@ export function createPendulum(el, options = {}) {
   let extraVel = 0;
   let theta = 0;
   let angVel = 0;
-  let lastDir = 1;
   let drag = null;
   let dragSamples = [];
 
@@ -564,6 +563,7 @@ export function createPendulum(el, options = {}) {
   let visible = true;
   let rafId = 0;
   let lastTime = performance.now();
+  let armedNextQuestion = false;
 
   function frame(now) {
     rafId = 0;
@@ -574,9 +574,9 @@ export function createPendulum(el, options = {}) {
 
     solveLayout(false);
 
-    phase += (Math.PI * 2 * dt) / (3.4 / opts.speed);
-    const motionAmp = reducedMotion ? 0.55 : 1;
-    const baseAngle = maxAngle * motionAmp * Math.sin(phase);
+    const effectiveSpeed = reducedMotion ? opts.speed * 0.78 : opts.speed;
+    phase += (Math.PI * 2 * dt) / (3.4 / effectiveSpeed);
+    const baseAngle = maxAngle * Math.sin(phase);
 
     if (drag) {
       extraAngle = drag.theta - baseAngle;
@@ -619,11 +619,15 @@ export function createPendulum(el, options = {}) {
     wipeEl.style.clipPath = opts.wipe ? qClip : '';
 
     const dir = Math.sign(angVel);
-    if (dir < 0 && lastDir > 0 && theta > 0.55 * maxAngle && !drag && qs.length > 1) {
-      qIdx = (qIdx + 1) % qs.length;
-      qSpan.textContent = qs[qIdx].text;
+    if (qs.length > 1) {
+      if (theta >= 0.6 * maxAngle) {
+        armedNextQuestion = true;
+      } else if (armedNextQuestion && dir < 0) {
+        qIdx = (qIdx + 1) % qs.length;
+        qSpan.textContent = qs[qIdx].text;
+        armedNextQuestion = false;
+      }
     }
-    if (dir) lastDir = dir;
 
     // When theta < 0 (cord swung left), qClip (flip=true) occupies viewport center; when theta >= 0, aLine occupies center
     const showingQuestion = theta < 0;
