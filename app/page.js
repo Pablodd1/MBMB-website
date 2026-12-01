@@ -6,7 +6,6 @@ import Subscribe from "@UTILS/subscribe";
 import Button from "@UTILS/button";
 import SmartImage from "./components/SmartImage";
 import PendulumHero from "./components/PendulumHero";
-import DynamicPaintLogo3D from "./components/DynamicPaintLogo3D";
 import CPTICD10HeroBackground from "./components/CPTICD10HeroBackground";
 import RevenueCalculator from "./components/revenue-calculator.jsx";
 import InstantOfferBar from "./components/InstantOfferBar";
@@ -362,7 +361,7 @@ export default function Home() {
         </div>
       </PendulumHero>
 
-      {/* ===== HERO SECTION (SPLIT: OFFER ON LEFT, DYNAMIC 3D PAINT LOGO & LETTERS ON RIGHT) ===== */}
+      {/* ===== HERO OFFER SECTION (AUDIENCE SWITCHER, HEADLINE & PRIMARY CTAS) ===== */}
       <section id="hero-offer" className="relative flex flex-col justify-center items-center bg-[#030508] overflow-hidden pt-10 pb-16 lg:pt-14 lg:pb-20 scroll-mt-24">
         {/* Executive Ambient Aurora & Glassmorphic Claim Cards background */}
         <div className="absolute inset-0 w-full h-full" style={{ zIndex: 0 }}>
@@ -370,10 +369,8 @@ export default function Home() {
           <div className="absolute bottom-0 left-0 right-0 h-40 bg-gradient-to-t from-[#0a1628] to-transparent pointer-events-none" style={{ zIndex: 1 }} />
         </div>
 
-        <article className="w-11/12 max-w-7xl mx-auto px-4 sm:px-6 py-4 relative z-10">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
-            {/* LEFT COLUMN: Audience Switcher, Offer Headline & Primary CTAs */}
-            <div className="lg:col-span-7 text-center lg:text-left">
+        <article className="w-11/12 max-w-5xl mx-auto px-4 sm:px-6 py-4 relative z-10">
+          <div className="max-w-4xl mx-auto text-center">
               <ScrollReveal direction="up" distance={20} duration={500}>
                 <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full border border-[#00A8E8]/40 bg-[#00A8E8]/10 backdrop-blur-sm mb-5">
                   <span className="w-2 h-2 rounded-full bg-[#00A8E8] animate-pulse" />
@@ -417,7 +414,7 @@ export default function Home() {
                 </div>
               )}
 
-              <div className="mb-3 flex justify-center lg:justify-start">
+              <div className="mb-3 flex justify-center">
                 <a
                   href="https://share.google/PIL9NcqtqdMLfygm6"
                   target="_blank"
@@ -445,18 +442,18 @@ export default function Home() {
               </header>
 
               {activeAudience === 'attorney' ? (
-                <p className="text-slate-200 mt-5 text-sm sm:text-base md:text-lg max-w-2xl mx-auto lg:mx-0 leading-relaxed">
+                <p className="text-slate-200 mt-5 text-sm sm:text-base md:text-lg max-w-3xl mx-auto leading-relaxed">
                   Stop having paralegals untangle hospital UB-04s, CMS-1500s, PIP logs, and EOB adjustments by hand. Our U.S. AAPC-certified coders translate every CPT/ICD-10 code into plain English, flag duplicate facility/physician charges, and hand you an editable <strong className="text-white">Excel + Bates-referenced PDF table</strong> ready for demand or mediation.
                 </p>
               ) : (
-                <p className="text-slate-200 mt-5 text-sm sm:text-base md:text-lg max-w-2xl mx-auto lg:mx-0 leading-relaxed">
+                <p className="text-slate-200 mt-5 text-sm sm:text-base md:text-lg max-w-3xl mx-auto leading-relaxed">
                   Most Florida practices lose <strong className="text-white">12%–18% of their collections</strong> because billers write off CO-16, CO-50, and Modifier 25/59 rejections instead of fighting them. Our U.S. AAPC-certified fulfillment team scrubs and appeals claims on your behalf—and you only pay <strong className="text-white">5.6%–10% of what actually hits your bank account</strong>. $0 setup. Keep your current EHR.
                 </p>
               )}
 
               {/* Key Value Pillars */}
               {activeAudience === 'attorney' ? (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 max-w-2xl mx-auto lg:mx-0 my-6 text-xs sm:text-sm font-semibold text-white">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 max-w-3xl mx-auto my-6 text-xs sm:text-sm font-semibold text-white">
                   <div className="bg-white/10 border border-white/15 rounded-xl py-2.5 px-3.5 backdrop-blur-sm">
                     ✓ 72-Hr 1-Case Pilot Turnaround
                   </div>
@@ -468,7 +465,7 @@ export default function Home() {
                   </div>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 max-w-2xl mx-auto lg:mx-0 my-6 text-xs sm:text-sm font-semibold text-white">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 max-w-3xl mx-auto my-6 text-xs sm:text-sm font-semibold text-white">
                   <div className="bg-white/10 border border-white/15 rounded-xl py-2.5 px-3.5 backdrop-blur-sm">
                     ✓ 5.6%–10% Collected Cash Only*
                   </div>
@@ -483,7 +480,7 @@ export default function Home() {
 
               {/* Primary & Secondary CTAs */}
               {activeAudience === 'attorney' ? (
-                <div className="flex flex-col sm:flex-row justify-center lg:justify-start items-center gap-4 mt-5">
+                <div className="flex flex-col sm:flex-row justify-center items-center gap-4 mt-5">
                   <Button
                     href="/for-attorneys#pilot-form"
                     text="Test Us on 1 Case File (72h) →"
@@ -498,7 +495,7 @@ export default function Home() {
                   </Link>
                 </div>
               ) : (
-                <div className="flex flex-col sm:flex-row justify-center lg:justify-start items-center gap-4 mt-5">
+                <div className="flex flex-col sm:flex-row justify-center items-center gap-4 mt-5">
                   <Button
                     href="/consultation"
                     text="Claim Your Free 20-Claim Audit →"
@@ -507,12 +504,6 @@ export default function Home() {
                   />
                 </div>
               )}
-            </div>
-
-            {/* RIGHT COLUMN: Dynamic 3D Paint Style MBMB Logo + Extruded Letters on the Right */}
-            <div className="lg:col-span-5 flex flex-col items-center justify-center">
-              <DynamicPaintLogo3D />
-            </div>
           </div>
 
           {/* Minimalistic 1-Click Instant Offer Capture Bar */}

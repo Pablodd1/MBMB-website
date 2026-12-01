@@ -91,11 +91,6 @@ export function createPendulum(el, options = {}) {
   }
 
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (reducedMotion) {
-    el.classList.add('pd-still');
-    grabEl.setAttribute('tabindex', '-1');
-    return { update() {}, destroy() {} };
-  }
 
   let qs = [];
   let renderer;
@@ -580,7 +575,8 @@ export function createPendulum(el, options = {}) {
     solveLayout(false);
 
     phase += (Math.PI * 2 * dt) / (3.4 / opts.speed);
-    const baseAngle = maxAngle * Math.sin(phase);
+    const motionAmp = reducedMotion ? 0.55 : 1;
+    const baseAngle = maxAngle * motionAmp * Math.sin(phase);
 
     if (drag) {
       extraAngle = drag.theta - baseAngle;

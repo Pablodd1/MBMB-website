@@ -2,6 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
+import { createPendulum } from '../lib/pendulum/engine';
 import '../lib/pendulum/pendulum.css';
 
 const textOf = (q) => (typeof q === 'string' ? q : q?.text || '');
@@ -22,18 +23,12 @@ export default function PendulumHero({
   const router = useRouter();
 
   useEffect(() => {
-    let cancelled = false;
     const host = rootRef.current;
     if (!host) return undefined;
-
-    import('../lib/pendulum/engine').then(({ createPendulum }) => {
-      if (cancelled || !rootRef.current) return;
-      handleRef.current = createPendulum(rootRef.current, latestRef.current);
-    });
-
+    const instance = createPendulum(host, latestRef.current);
+    handleRef.current = instance;
     return () => {
-      cancelled = true;
-      handleRef.current?.destroy();
+      instance.destroy();
       handleRef.current = null;
     };
   }, []);
