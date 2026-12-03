@@ -6,9 +6,10 @@
  * 3. Safe fallback when optional CRM sync is skipped
  */
 
+import connect from "./connect";
+
 const RESEND_API_URL = "https://api.resend.com/emails";
 const BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
-const BREVO_CONTACTS_URL = "https://api.brevo.com/v3/contacts";
 
 function getAdminRecipients() {
   const primary = process.env.ADMIN_EMAIL || "jasmel@medicalbillingmb.com";
@@ -261,42 +262,36 @@ export async function syncBrevoContact({
   phone = "",
   inquiryType = "general",
 }) {
-  const BREVO_API_KEY = process.env.BREVO_API_KEY;
-  if (!BREVO_API_KEY || !email) return { synced: false };
+  if (!email) return { synced: false };
 
-  try {
-    const [firstName, ...rest] = fullName.trim().split(" ");
-    const lastName = rest.join(" ");
-    const isoDate = new Date().toISOString().slice(0, 10);
-
-    const res = await fetch(BREVO_CONTACTS_URL, {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json",
-        "api-key": BREVO_API_KEY,
-      },
-      body: JSON.stringify({
-        email,
-        updateEnabled: true,
-        listIds: [21],
-        attributes: {
-          ...(firstName || fullName
-            ? { FIRSTNAME: firstName || fullName }
-            : {}),
-          ...(lastName ? { LASTNAME: lastName } : {}),
-          ...(organization ? { COMPANY: organization } : {}),
-          ...(phone ? { SMS: phone } : {}),
-          SOURCE: `MBMB Website (${inquiryType}) | ${isoDate}`,
-        },
-      }),
-    });
-
-    return { synced: res.ok };
-  } catch (error) {
-    console.warn("Brevo contact sync warning:", error.message);
-    return { synced: false };
+  if (process.env.MONGODB_URI && process.env.SEK) {
+    try {
+      const client = await connect();
+      await client
+        .db(process.env.MBMB || "mbmb")
+        .collection("mbmb_leads")
+        .updateOne(
+          { email: email.trim().toLowerCase() },
+          {
+            $set: {
+              email: email.trim().toLowerCase(),
+              fullName,
+              orgName: organization,
+              phone,
+              inquiryType,
+              updatedAt: new Date().toISOString(),
+            },
+            $setOnInsert: { createdAt: new Date().toISOString() },
+          },
+          { upsert: true },
+        );
+      return { synced: true, provider: "mongodb" };
+    } catch (error) {
+      console.warn("MBMB MongoDB lead sync warning:", error.message);
+    }
   }
+
+  return { synced: false, skipped: true };
 }
 
 export function buildFiveOptionConnectHubHtml({

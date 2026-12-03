@@ -1,8 +1,6 @@
+import connect from "@UTILS/connect";
+import { buildDay7CaseStudyEmail, sendBrevoTransactional } from "@UTILS/email";
 import { NextResponse } from "next/server";
-import {
-  sendBrevoTransactional,
-  buildDay7CaseStudyEmail,
-} from "@UTILS/email";
 
 export const dynamic = "force-dynamic";
 const EMAIL_CAMPAIGNS_PAUSED = process.env.EMAIL_CAMPAIGNS_PAUSED !== "false";
@@ -16,85 +14,85 @@ export async function GET(req) {
     return NextResponse.json({
       ok: true,
       paused: true,
+      provider: "resend",
       message: "Email nurture campaigns are paused until further notice.",
     });
-  }
-  const BREVO_API_KEY = process.env.BREVO_API_KEY;
-  if (!BREVO_API_KEY) {
-    return NextResponse.json({ ok: false, error: "Missing BREVO_API_KEY" }, { status: 500 });
   }
 
   // Optional CRON_SECRET check if configured in Vercel env
   const authHeader = req.headers.get("authorization");
-  if (process.env.CRON_SECRET && authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
-    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  if (
+    process.env.CRON_SECRET &&
+    authHeader !== `Bearer ${process.env.CRON_SECRET}`
+  ) {
+    return NextResponse.json(
+      { ok: false, error: "Unauthorized" },
+      { status: 401 },
+    );
+  }
+
+  if (!process.env.MONGODB_URI || !process.env.SEK) {
+    return NextResponse.json({
+      ok: true,
+      skipped: true,
+      reason: "MongoDB lead store not configured for nurture cron.",
+      checked: 0,
+      day7SentCount: 0,
+    });
   }
 
   try {
-    const res = await fetch("https://api.brevo.com/v3/contacts/lists/21/contacts?limit=100&offset=0", {
-      headers: {
-        Accept: "application/json",
-        "api-key": BREVO_API_KEY,
-      },
-      cache: "no-store",
-    });
-
-    if (!res.ok) {
-      return NextResponse.json({ ok: false, status: res.status }, { status: 502 });
-    }
-
-    const data = await res.json();
-    const contacts = data?.contacts || [];
+    const client = await connect();
+    const col = client.db(process.env.MBMB || "mbmb").collection("mbmb_leads");
+    const leads = await col
+      .find({ d7SentAt: { $exists: false }, unsubscribed: { $ne: true } })
+      .limit(100)
+      .toArray();
     const nowMs = Date.now();
     const sentTo = [];
 
-    for (const c of contacts) {
-      if (c.emailBlacklisted) continue;
-      const email = (c.email || "").trim().toLowerCase();
-      if (!email || email.includes("medicalbillingmb.com") || email.includes("jasmel")) continue;
-
-      const source = String(c.attributes?.SOURCE || "");
-      if (!source.startsWith("MBMB Website") || source.includes("D7Sent") || source.includes("Booked Call")) {
+    for (const c of leads) {
+      const email = String(c.email || "")
+        .trim()
+        .toLowerCase();
+      if (
+        !email ||
+        email.includes("medicalbillingmb.com") ||
+        email.includes("jasmel")
+      )
         continue;
-      }
 
-      const dateMatch = source.match(/\|\s*(\d{4}-\d{2}-\d{2})/);
-      if (!dateMatch) continue;
+      const createdAt = c.createdAt ? new Date(c.createdAt).getTime() : 0;
+      if (!createdAt) continue;
+      const ageDays = (nowMs - createdAt) / (1000 * 60 * 60 * 24);
 
-      const optInMs = new Date(`${dateMatch[1]}T12:00:00Z`).getTime();
-      const ageDays = (nowMs - optInMs) / (1000 * 60 * 60 * 24);
-
-      // Send Day-7 plain-text case study follow-up when lead is 6.5 to 10.5 days old
       if (ageDays >= 6.5 && ageDays <= 10.5) {
-        const isAttorney = /attorney|chronology|legal/i.test(source);
-        const fullName = [c.attributes?.FIRSTNAME, c.attributes?.LASTNAME].filter(Boolean).join(" ");
-        const orgName = c.attributes?.COMPANY || "";
-
-        const note = buildDay7CaseStudyEmail({ fullName, orgName, email, isAttorney });
+        const isAttorney = /attorney|chronology|legal/i.test(
+          String(c.inquiryType || ""),
+        );
+        const note = buildDay7CaseStudyEmail({
+          fullName: c.fullName || "",
+          orgName: c.orgName || "",
+          email,
+          isAttorney,
+        });
         const sendRes = await sendBrevoTransactional({
-          to: [{ email, ...(fullName ? { name: fullName } : {}) }],
+          to: [{ email, ...(c.fullName ? { name: c.fullName } : {}) }],
           subject: note.subject,
           htmlContent: note.htmlContent,
           textContent: note.textContent,
           tags: ["mbmb-day7-casestudy"],
-          replyTo: { email: "Jasmel@medicalbillingmb.com", name: "Jasmel Acosta" },
+          replyTo: {
+            email: "jasmel@medicalbillingmb.com",
+            name: "Jasmel Acosta",
+          },
         });
 
         if (sendRes.sent) {
-          // Mark contact so Day-7 email is never sent twice
-          await fetch(`https://api.brevo.com/v3/contacts/${encodeURIComponent(email)}`, {
-            method: "PUT",
-            headers: {
-              Accept: "application/json",
-              "Content-Type": "application/json",
-              "api-key": BREVO_API_KEY,
-            },
-            body: JSON.stringify({
-              attributes: {
-                SOURCE: `${source} | D7Sent`,
-              },
-            }),
-          });
+          await col.updateOne(
+            { _id: c._id },
+            { $set: { d7SentAt: new Date().toISOString() } },
+          );
           sentTo.push(email);
         }
       }
@@ -102,12 +100,16 @@ export async function GET(req) {
 
     return NextResponse.json({
       ok: true,
-      checked: contacts.length,
+      provider: "resend",
+      checked: leads.length,
       day7SentCount: sentTo.length,
       sentTo,
     });
   } catch (error) {
     console.error("Day-7 nurture cron error:", error);
-    return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+    return NextResponse.json(
+      { ok: false, error: error.message },
+      { status: 500 },
+    );
   }
 }
