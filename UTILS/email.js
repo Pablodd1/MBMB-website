@@ -1,18 +1,21 @@
 /**
- * Unified Brevo Transactional Email & Contact CRM Utility
+ * Unified Transactional Email Utility (Resend Primary)
  * Supports:
- * 1. Admin Lead Notification Emails (to Jasmel@medicalbillingmb.com & ADMIN_EMAIL)
+ * 1. Admin Lead Notification Emails (to jasmel@medicalbillingmb.com & ADMIN_EMAIL)
  * 2. Branded Client Auto-Confirmation Emails (Attorney Pilot & Healthcare Provider RCM)
- * 3. Automatic Brevo CRM Contact Upsert (https://api.brevo.com/v3/contacts)
+ * 3. Safe fallback when optional CRM sync is skipped
  */
 
+const RESEND_API_URL = "https://api.resend.com/emails";
 const BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
 const BREVO_CONTACTS_URL = "https://api.brevo.com/v3/contacts";
 
 function getAdminRecipients() {
   const primary = process.env.ADMIN_EMAIL || "jasmel@medicalbillingmb.com";
   const backup = "jasmelacosta@gmail.com";
-  const emails = Array.from(new Set([primary, "jasmel@medicalbillingmb.com", backup]));
+  const emails = Array.from(
+    new Set([primary, "jasmel@medicalbillingmb.com", backup]),
+  );
   return emails.map((email) => ({ email }));
 }
 
@@ -61,7 +64,10 @@ export function isBotOrSpamSubmission({
   const domain = emailLower.split("@")[1] || "";
   const localPart = emailLower.split("@")[0] || "";
 
-  if (DISPOSABLE_OR_TEST_DOMAINS.has(domain) || /(hedgestoneadvisors\.com|panelready\.co)/i.test(domain)) {
+  if (
+    DISPOSABLE_OR_TEST_DOMAINS.has(domain) ||
+    /(hedgestoneadvisors\.com|panelready\.co)/i.test(domain)
+  ) {
     return { isSpam: true, reason: "disposable_or_vendor_domain" };
   }
   if ((localPart.match(/\./g) || []).length >= 4) {
@@ -83,7 +89,11 @@ export function isBotOrSpamSubmission({
     return { isSpam: true, reason: "gibberish_org" };
   }
 
-  if (/(https?:\/\/|www\.|crypto|bitcoin|casino|viagra|seo\s+service)/i.test(String(message))) {
+  if (
+    /(https?:\/\/|www\.|crypto|bitcoin|casino|viagra|seo\s+service)/i.test(
+      String(message),
+    )
+  ) {
     return { isSpam: true, reason: "spam_keywords_or_links" };
   }
 
@@ -99,12 +109,109 @@ export async function sendBrevoTransactional({
   scheduledAt,
   tags,
   attachment,
+  headers,
   senderName = "Jasmel Acosta",
-  senderEmail = process.env.BREVO_SENDER_EMAIL || "jasmel@medicalbillingmb.com",
+  senderEmail = process.env.RESEND_FROM_EMAIL || "jasmel@medicalbillingmb.com",
 }) {
+  const RESEND_API_KEY = (process.env.RESEND_API_KEY || "").trim();
+  const toList = (Array.isArray(to) ? to : [{ email: to }])
+    .map((item) => (typeof item === "string" ? item : item?.email || ""))
+    .map((e) => e.trim())
+    .filter(Boolean);
+
+  if (RESEND_API_KEY && toList.length > 0) {
+    try {
+      const cleanFrom = (
+        process.env.RESEND_FROM_EMAIL ||
+        senderEmail ||
+        "jasmel@medicalbillingmb.com"
+      ).trim();
+      const replyEmail =
+        typeof replyTo === "string"
+          ? replyTo.trim()
+          : replyTo?.email
+            ? String(replyTo.email).trim()
+            : "jasmel@medicalbillingmb.com";
+
+      const isFollowUp =
+        Array.isArray(tags) &&
+        tags.some((t) => /nurture|followup|casestudy/i.test(String(t)));
+      const mergedHeaders = {
+        ...(isFollowUp
+          ? {
+              "List-Unsubscribe": `<mailto:jasmel@medicalbillingmb.com?subject=Unsubscribe>`,
+              "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+            }
+          : {}),
+        ...(headers && typeof headers === "object" ? headers : {}),
+      };
+
+      const resendPayload = {
+        from: senderName ? `${senderName} <${cleanFrom}>` : cleanFrom,
+        to: toList,
+        subject,
+        ...(htmlContent ? { html: htmlContent } : {}),
+        ...(textContent ? { text: textContent } : {}),
+        ...(replyEmail ? { reply_to: replyEmail } : {}),
+        ...(scheduledAt ? { scheduled_at: scheduledAt } : {}),
+        ...(Object.keys(mergedHeaders).length > 0
+          ? { headers: mergedHeaders }
+          : {}),
+        ...(Array.isArray(attachment) && attachment.length > 0
+          ? {
+              attachments: attachment.map((a) => ({
+                filename: a.name || a.filename || "attachment",
+                content: a.content,
+              })),
+            }
+          : {}),
+        ...(Array.isArray(tags) && tags.length > 0
+          ? {
+              tags: tags.slice(0, 5).map((t, idx) => ({
+                name: idx === 0 ? "campaign" : `tag_${idx}`,
+                value:
+                  String(t)
+                    .replace(/[^a-zA-Z0-9_-]/g, "_")
+                    .slice(0, 256) || "mbmb",
+              })),
+            }
+          : {}),
+      };
+
+      const res = await fetch(RESEND_API_URL, {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${RESEND_API_KEY}`,
+        },
+        body: JSON.stringify(resendPayload),
+      });
+
+      if (!res.ok) {
+        const errorText = await res.text();
+        console.warn("Resend SMTP API error:", res.status, errorText);
+        return {
+          sent: false,
+          provider: "resend",
+          status: res.status,
+          error: errorText,
+        };
+      }
+
+      const data = await res.json();
+      return { sent: true, provider: "resend", messageId: data?.id };
+    } catch (error) {
+      console.error("Resend send exception:", error);
+      return { sent: false, provider: "resend", error: error.message };
+    }
+  }
+
   const BREVO_API_KEY = process.env.BREVO_API_KEY;
   if (!BREVO_API_KEY) {
-    console.warn("BREVO_API_KEY is not configured. Skipping Brevo email send.");
+    console.warn(
+      "RESEND_API_KEY / BREVO_API_KEY is not configured. Skipping email send.",
+    );
     return { sent: false, reason: "missing_api_key" };
   }
 
@@ -118,7 +225,9 @@ export async function sendBrevoTransactional({
       ...(replyTo ? { replyTo } : {}),
       ...(scheduledAt ? { scheduledAt } : {}),
       ...(Array.isArray(tags) && tags.length > 0 ? { tags } : {}),
-      ...(Array.isArray(attachment) && attachment.length > 0 ? { attachment } : {}),
+      ...(Array.isArray(attachment) && attachment.length > 0
+        ? { attachment }
+        : {}),
     };
 
     const res = await fetch(BREVO_API_URL, {
@@ -172,7 +281,9 @@ export async function syncBrevoContact({
         updateEnabled: true,
         listIds: [21],
         attributes: {
-          ...(firstName || fullName ? { FIRSTNAME: firstName || fullName } : {}),
+          ...(firstName || fullName
+            ? { FIRSTNAME: firstName || fullName }
+            : {}),
           ...(lastName ? { LASTNAME: lastName } : {}),
           ...(organization ? { COMPANY: organization } : {}),
           ...(phone ? { SMS: phone } : {}),
@@ -253,7 +364,10 @@ export async function scheduleDay3FollowUpEmail({
     return { sent: false, paused: true };
   }
   if (!email) return { sent: false };
-  const firstName = String(fullName || "").trim().split(/\s+/)[0] || "";
+  const firstName =
+    String(fullName || "")
+      .trim()
+      .split(/\s+/)[0] || "";
   const greeting = firstName ? `Hi ${firstName},` : "Hi there,";
   const scheduledAt = new Date(Date.now() + 70 * 60 * 60 * 1000).toISOString();
   const connectUrl = `https://medicalbillingmb.com/call-me?audience=${
@@ -305,7 +419,10 @@ export function buildDay7CaseStudyEmail({
   email = "",
   isAttorney = false,
 }) {
-  const firstName = String(fullName || "").trim().split(/\s+/)[0] || "";
+  const firstName =
+    String(fullName || "")
+      .trim()
+      .split(/\s+/)[0] || "";
   const greeting = firstName ? `Hi ${firstName},` : "Hi there,";
   const connectUrl = `https://medicalbillingmb.com/call-me?audience=${
     isAttorney ? "attorney" : "provider"
@@ -352,8 +469,7 @@ export function buildProspectConfirmationEmail({
 
   if (isAttorney) {
     return {
-      subject:
-        "Got your note — Legal Billing Chronology Pilot | Jasmel (MBMB)",
+      subject: "Got your note — Legal Billing Chronology Pilot | Jasmel (MBMB)",
       htmlContent: `
 <!DOCTYPE html>
 <html lang="en">
@@ -384,8 +500,7 @@ export function buildProspectConfirmationEmail({
   }
 
   return {
-    subject:
-      "Got your note — Free 48-Hr Billing Audit | Jasmel (MBMB)",
+    subject: "Got your note — Free 48-Hr Billing Audit | Jasmel (MBMB)",
     htmlContent: `
 <!DOCTYPE html>
 <html lang="en">
