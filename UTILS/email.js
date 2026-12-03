@@ -389,18 +389,18 @@ export async function scheduleDay3FollowUpEmail({
         <p style="margin:0 0 14px;">${greeting}</p>
         <p style="margin:0 0 14px;">Floating this back up in case your team has a Personal Injury demand or mediation packet coming up—we sign your NDA/BAA first and turn messy UB-04s, CMS-1500s, and EOBs into an editable Excel + Bates-linked PDF chronology in 72 hours.</p>
         <p style="margin:0 0 16px;">Want to reply with an approximate page count so I can send over our encrypted upload link?</p>
-        <p style="margin:0;">– Jasmel<br/><span style="color:#555555;font-size:13px;">Jasmel Acosta · Medical Billing Miami Beach<br/>(786) 643-2099 · <a href="${connectUrl}" style="color:#1155cc;">call, text, or grab 15m</a></span></p>
+        <p style="margin:0;">– Jasmel<br/><span style="color:#555555;font-size:13px;">Jasmel Acosta · Medical Billing Miami Beach<br/>401 69th St, Miami Beach, FL 33141 · (786) 643-2099 · <a href="${connectUrl}" style="color:#1155cc;">call, text, or grab 15m</a> · Reply STOP to opt out</span></p>
       </div>`
     : `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.58;color:#222222;max-width:580px;">
         <p style="margin:0 0 14px;">${greeting}</p>
         <p style="margin:0 0 14px;">Floating this back up in case it got buried between patients—we sign your HIPAA BAA first and audit 20 recent CO-16, CO-50, or Modifier 25/59 rejections inside your current EHR to estimate your recoverable dollars in 48 hours, free.</p>
         <p style="margin:0 0 16px;">Want to reply with which EHR you use so we can run the 20-claim test?</p>
-        <p style="margin:0;">– Jasmel<br/><span style="color:#555555;font-size:13px;">Jasmel Acosta · Medical Billing Miami Beach<br/>(786) 643-2099 · <a href="${connectUrl}" style="color:#1155cc;">call, text, or grab 15m</a></span></p>
+        <p style="margin:0;">– Jasmel<br/><span style="color:#555555;font-size:13px;">Jasmel Acosta · Medical Billing Miami Beach<br/>401 69th St, Miami Beach, FL 33141 · (786) 643-2099 · <a href="${connectUrl}" style="color:#1155cc;">call, text, or grab 15m</a> · Reply STOP to opt out</span></p>
       </div>`;
 
   const textContent = isAttorney
-    ? `${greeting}\n\nFloating this back up in case your team has a Personal Injury demand or mediation packet coming up—we sign your NDA/BAA first and turn messy UB-04s, CMS-1500s, and EOBs into an editable Excel + Bates-linked PDF chronology in 72 hours.\n\nWant to reply with an approximate page count so I can send over our encrypted upload link?\n\n– Jasmel\nJasmel Acosta · Medical Billing Miami Beach\n(786) 643-2099 · ${connectUrl}`
-    : `${greeting}\n\nFloating this back up in case it got buried between patients—we sign your HIPAA BAA first and audit 20 recent CO-16, CO-50, or Modifier 25/59 rejections inside your current EHR to estimate your recoverable dollars in 48 hours, free.\n\nWant to reply with which EHR you use so we can run the 20-claim test?\n\n– Jasmel\nJasmel Acosta · Medical Billing Miami Beach\n(786) 643-2099 · ${connectUrl}`;
+    ? `${greeting}\n\nFloating this back up in case your team has a Personal Injury demand or mediation packet coming up—we sign your NDA/BAA first and turn messy UB-04s, CMS-1500s, and EOBs into an editable Excel + Bates-linked PDF chronology in 72 hours.\n\nWant to reply with an approximate page count so I can send over our encrypted upload link?\n\n– Jasmel\nJasmel Acosta · Medical Billing Miami Beach · 401 69th St, Miami Beach, FL 33141\n(786) 643-2099 · ${connectUrl} · Reply STOP to opt out`
+    : `${greeting}\n\nFloating this back up in case it got buried between patients—we sign your HIPAA BAA first and audit 20 recent CO-16, CO-50, or Modifier 25/59 rejections inside your current EHR to estimate your recoverable dollars in 48 hours, free.\n\nWant to reply with which EHR you use so we can run the 20-claim test?\n\n– Jasmel\nJasmel Acosta · Medical Billing Miami Beach · 401 69th St, Miami Beach, FL 33141\n(786) 643-2099 · ${connectUrl} · Reply STOP to opt out`;
 
   return sendBrevoTransactional({
     to: [{ email, ...(fullName ? { name: fullName } : {}) }],
@@ -435,9 +435,9 @@ export function buildDay7CaseStudyEmail({
         <p style="margin:0 0 14px;">${greeting}</p>
         <p style="margin:0 0 14px;">Last quick note—on a recent South Florida PI file, an imaging center billed a global lumbar MRI (CPT 72148, $1,850) twice without a -26/-TC split, and catching it before mediation kept opposing counsel from poking holes in the demand.</p>
         <p style="margin:0 0 16px;">Open to trying us on 1 messy medical bill packet next time one lands on your desk?</p>
-        <p style="margin:0;">– Jasmel<br/><span style="color:#555555;font-size:13px;">Jasmel Acosta · Medical Billing Miami Beach<br/>(786) 643-2099 · <a href="${connectUrl}" style="color:#1155cc;">call, text, or grab 15m</a></span></p>
+        <p style="margin:0;">– Jasmel<br/><span style="color:#555555;font-size:13px;">Jasmel Acosta · Medical Billing Miami Beach<br/>401 69th St, Miami Beach, FL 33141 · (786) 643-2099 · <a href="${connectUrl}" style="color:#1155cc;">call, text, or grab 15m</a> · Reply STOP to opt out</span></p>
       </div>`,
-      textContent: `${greeting}\n\nLast quick note—on a recent South Florida PI file, an imaging center billed a global lumbar MRI (CPT 72148, $1,850) twice without a -26/-TC split, and catching it before mediation kept opposing counsel from poking holes in the demand.\n\nOpen to trying us on 1 messy medical bill packet next time one lands on your desk?\n\n– Jasmel\nJasmel Acosta · Medical Billing Miami Beach\n(786) 643-2099 · ${connectUrl}`,
+      textContent: `${greeting}\n\nLast quick note—on a recent South Florida PI file, an imaging center billed a global lumbar MRI (CPT 72148, $1,850) twice without a -26/-TC split, and catching it before mediation kept opposing counsel from poking holes in the demand.\n\nOpen to trying us on 1 messy medical bill packet next time one lands on your desk?\n\n– Jasmel\nJasmel Acosta · Medical Billing Miami Beach · 401 69th St, Miami Beach, FL 33141\n(786) 643-2099 · ${connectUrl} · Reply STOP to opt out`,
     };
   }
 
@@ -449,9 +449,9 @@ export function buildDay7CaseStudyEmail({
       <p style="margin:0 0 14px;">${greeting}</p>
       <p style="margin:0 0 14px;">Last quick note before I close my file: in an illustrative 4-provider South Florida clinic scenario, tightening NCCI/modifier scrubbing inside the existing EHR ($0 setup) targets a 98% clean-claim rate and up to 30% revenue recovery.</p>
       <p style="margin:0 0 16px;">Whenever you want to test our U.S. AAPC-certified fulfillment team on 20 denied claims for free, want me to send over our 1-page BAA?</p>
-      <p style="margin:0;">– Jasmel<br/><span style="color:#555555;font-size:13px;">Jasmel Acosta · Medical Billing Miami Beach<br/>(786) 643-2099 · <a href="${connectUrl}" style="color:#1155cc;">call, text, or grab 15m</a></span></p>
+      <p style="margin:0;">– Jasmel<br/><span style="color:#555555;font-size:13px;">Jasmel Acosta · Medical Billing Miami Beach<br/>401 69th St, Miami Beach, FL 33141 · (786) 643-2099 · <a href="${connectUrl}" style="color:#1155cc;">call, text, or grab 15m</a> · Reply STOP to opt out</span></p>
     </div>`,
-    textContent: `${greeting}\n\nLast quick note before I close my file: in an illustrative 4-provider South Florida clinic scenario, tightening NCCI/modifier scrubbing inside the existing EHR ($0 setup) targets a 98% clean-claim rate and up to 30% revenue recovery.\n\nWhenever you want to test our U.S. AAPC-certified fulfillment team on 20 denied claims for free, want me to send over our 1-page BAA?\n\n– Jasmel\nJasmel Acosta · Medical Billing Miami Beach\n(786) 643-2099 · ${connectUrl}`,
+    textContent: `${greeting}\n\nLast quick note before I close my file: in an illustrative 4-provider South Florida clinic scenario, tightening NCCI/modifier scrubbing inside the existing EHR ($0 setup) targets a 98% clean-claim rate and up to 30% revenue recovery.\n\nWhenever you want to test our U.S. AAPC-certified fulfillment team on 20 denied claims for free, want me to send over our 1-page BAA?\n\n– Jasmel\nJasmel Acosta · Medical Billing Miami Beach · 401 69th St, Miami Beach, FL 33141\n(786) 643-2099 · ${connectUrl} · Reply STOP to opt out`,
   };
 }
 
@@ -487,7 +487,7 @@ export function buildProspectConfirmationEmail({
               <p style="margin:0 0 14px;font-size:13px;color:#475569;background-color:#fffbeb;border:1px solid #fde68a;padding:10px 14px;border-radius:8px;">
                 <strong>Privacy Reminder:</strong> Please do not attach unencrypted PHI to email—we will establish an NDA/BAA and encrypted upload link first.
               </p>
-              <p style="margin:18px 0 0;font-size:14px;color:#0f172a;">Talk soon,<br/><strong>Jasmel Acosta</strong><br/>Medical Billing Miami Beach · (786) 643-2099</p>
+              <p style="margin:18px 0 0;font-size:14px;color:#0f172a;">Talk soon,<br/><strong>Jasmel Acosta</strong><br/>Medical Billing Miami Beach · 401 69th St, Miami Beach, FL 33141 · (786) 643-2099</p>
             </td>
           </tr>
         </table>
@@ -518,7 +518,7 @@ export function buildProspectConfirmationEmail({
               <p style="margin:0 0 14px;font-size:13px;color:#475569;background-color:#fffbeb;border:1px solid #fde68a;padding:10px 14px;border-radius:8px;">
                 <strong>HIPAA Reminder:</strong> Please do not send patient names or PHI via unencrypted email—all protected records are exchanged only after our BAA is signed.
               </p>
-              <p style="margin:18px 0 0;font-size:14px;color:#0f172a;">Talk soon,<br/><strong>Jasmel Acosta</strong><br/>Medical Billing Miami Beach · (786) 643-2099</p>
+              <p style="margin:18px 0 0;font-size:14px;color:#0f172a;">Talk soon,<br/><strong>Jasmel Acosta</strong><br/>Medical Billing Miami Beach · 401 69th St, Miami Beach, FL 33141 · (786) 643-2099</p>
             </td>
           </tr>
         </table>
