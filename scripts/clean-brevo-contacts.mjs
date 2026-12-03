@@ -69,7 +69,7 @@ const NON_PROVIDER_REGEX =
   /(firesprinkler|scaffolds?|paint(ing|astic)|centurytile|hospitality|hoas?management|fsresidential|apsmanagement|ocmanagement|ark-management|mainstreetmanagement|elitemanagement|choicemanagement|monumentcompanies|cswhoa|president\d*@|sargentcreek|precisionmedicalbilling|fraserhealth\.ca|namisacramento|namiventura|healthcarechoicesny|houstonhealthfoundation|hopeclinicmckinney)/i;
 
 // Non-law-firm counseling patterns mistakenly added to Attorney List #41
-const NON_ATTORNEY_REGEX = /counseling/i;
+const NON_ATTORNEY_REGEX = /(counseling|rasaspa\.com)/i;
 
 async function fetchAllContacts() {
   const all = [];

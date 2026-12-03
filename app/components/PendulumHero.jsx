@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { createPendulum } from '../lib/pendulum/engine';
+import { trackMBMBEvent } from './MarketingAndAnalyticsScripts';
 import '../lib/pendulum/pendulum.css';
 
 const textOf = (q) => (typeof q === 'string' ? q : q?.text || '');
@@ -52,6 +53,13 @@ export default function PendulumHero({
       e.preventDefault();
       return;
     }
+    const label = e.currentTarget.getAttribute('aria-label') || 'Pendulum CTA';
+    trackMBMBEvent('cta_click', {
+      event_category: 'pendulum_hero',
+      destination: href,
+      cta_text: label,
+      page_path: window.location.pathname,
+    });
     const hashIdx = href.indexOf('#');
     if (hashIdx !== -1) {
       const pathPart = href.slice(0, hashIdx) || window.location.pathname;

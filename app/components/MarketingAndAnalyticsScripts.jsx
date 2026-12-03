@@ -158,7 +158,9 @@ export default function MarketingAndAnalyticsScripts() {
       } else if (
         href.includes('/consultation') ||
         href.includes('/for-attorneys') ||
-        href.includes('/for-providers')
+        href.includes('/for-providers') ||
+        href.includes('/services/pre-submission-scrutiny') ||
+        href.includes('/call-me')
       ) {
         if (href.includes('/for-attorneys')) {
           localStorage.setItem('mbmb_audience', 'attorney');
