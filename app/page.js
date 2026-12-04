@@ -215,10 +215,16 @@ const partners = [
     badge: "Clinical AI"
   },
   {
-    name: "AI Dynamics",
-    desc: "Medical Front-Desk & Workflow Automation",
-    href: "https://aidynamic.pro/",
-    badge: "Automation"
+    name: "AI Dynamic Pro",
+    desc: "Custom AI Engineering & 24/7 Bilingual Voice Receptionists",
+    href: "https://www.aidynamic.pro/?utm_source=mbmb&utm_medium=partner_strip",
+    badge: "AI Parent"
+  },
+  {
+    name: "HotelRateIntel",
+    desc: "6 AM Hospitality OTA Rate Parity & Margin Recovery AI",
+    href: "https://hotelrateintel.com/?utm_source=mbmb&utm_medium=sister_venture",
+    badge: "Sister Venture"
   },
   {
     name: "MBMB Provider Hub",

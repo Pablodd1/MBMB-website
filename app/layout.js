@@ -110,6 +110,8 @@ export default function RootLayout({ children }) {
     BUSINESS_FACTS.socialAndDirectories.linkedInCompany,
     BUSINESS_FACTS.socialAndDirectories.youtubeChannel,
     BUSINESS_FACTS.socialAndDirectories.googleBusinessProfile,
+    'https://www.aidynamic.pro',
+    'https://hotelrateintel.com',
   ].filter(Boolean);
 
   const jsonLd = {
@@ -158,6 +160,11 @@ export default function RootLayout({ children }) {
           ]
         },
         sameAs: sameAsLinks,
+        parentOrganization: {
+          '@type': 'Organization',
+          name: 'AI Dynamic Pro',
+          url: 'https://www.aidynamic.pro',
+        },
         aggregateRating: {
           '@type': 'AggregateRating',
           ratingValue: BUSINESS_FACTS.googleReviews.ratingValue,
@@ -466,8 +473,40 @@ export default function RootLayout({ children }) {
               </div>
             </div>
 
+            {/* Subtle Cross-Brand Venture Network */}
+            <div className="border-t border-white/10 pt-6 pb-4 flex flex-wrap items-center justify-center sm:justify-between gap-3 text-xs text-slate-400">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="text-slate-300 font-semibold">AI Engineering &amp; Sister Platforms:</span>
+                <a
+                  href="https://www.aidynamic.pro/?utm_source=mbmb&utm_medium=footer"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#00A8E8] hover:text-white transition-colors"
+                >
+                  AI Dynamic Pro (Custom AI &amp; 24/7 Voice Agents)
+                </a>
+                <span>·</span>
+                <a
+                  href="https://hotelrateintel.com/?utm_source=mbmb&utm_medium=footer"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hover:text-white transition-colors"
+                >
+                  HotelRateIntel (Hospitality Rate Parity AI)
+                </a>
+              </div>
+              <a
+                href={BUSINESS_FACTS.googleReviews.reviewUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-amber-300 hover:text-white font-semibold transition-colors"
+              >
+                ★ Share a 30-Second Google Review →
+              </a>
+            </div>
+
             {/* Bottom Bar */}
-            <div className="border-t border-white/10 pt-8 text-center text-slate-400 text-sm flex flex-col sm:flex-row justify-between items-center gap-4">
+            <div className="border-t border-white/10 pt-6 text-center text-slate-400 text-sm flex flex-col sm:flex-row justify-between items-center gap-4">
               <p>© 2026 Medical Billing Miami Beach (MBMB). All rights reserved.</p>
               <p className="text-xs text-slate-400">HIPAA-Aligned Workflows · U.S. AAPC-Certified Fulfillment · Please do not send PHI via public web forms</p>
             </div>

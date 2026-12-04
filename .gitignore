@@ -36,6 +36,9 @@ yarn-error.log*
 # vercel
 .vercel
 
+# private harvested outbound lead lists
+MARKETING/leads/
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

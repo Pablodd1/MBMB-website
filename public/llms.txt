@@ -53,6 +53,10 @@
 - [Miami & Florida Medicaid (AHCA / MMA) Billing Guide](https://medicalbillingmb.com/blog/miami-medicaid-billing)
 - [Top 5 Medical Billing Mistakes Costing Miami Practices $50K+/Year](https://medicalbillingmb.com/blog/top-5-medical-billing-mistakes)
 
+## AI Engineering Parent & Sister Platforms
+- [AI Dynamic Pro](https://www.aidynamic.pro/): Parent applied AI engineering studio building MBMB's pre-submission verification layer, 24/7 bilingual receptionists (`JAss`), and custom clinic/law-firm automations.
+- [HotelRateIntel](https://hotelrateintel.com/): Sister hospitality revenue & OTA rate-parity intelligence platform built by AI Dynamic Pro.
+
 ## Machine-Readable Discovery & Agent Endpoints
 - [Full AI Knowledge Base (`/llms-full.txt`)](https://medicalbillingmb.com/llms-full.txt)
 - [Agent Permissions Policy (`/agent-permissions.json`)](https://medicalbillingmb.com/agent-permissions.json)

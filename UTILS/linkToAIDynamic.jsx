@@ -15,8 +15,8 @@ const LinkToAIDynamic = () => {
             />
             <footer className=" grow text-gray-50 text-md font-semibold uppercase tracking-wide text-left font-sans  px-12 z-10  ">
                 Explore Our
-                    <Link href="https://aimedicalscriber.com/" target='_blank' className='flex items-center font-bold' >
-                    <h2 className="mr-3 text-xl sm:text-2xl tracking-wide"><span className=' text-black'>AI Dynamics</span> </h2>
+                    <Link href="https://www.aidynamic.pro/?utm_source=mbmb&utm_medium=banner" target='_blank' rel="noopener noreferrer" className='flex items-center font-bold' >
+                    <h2 className="mr-3 text-xl sm:text-2xl tracking-wide"><span className=' text-black'>AI Dynamic Pro</span> </h2>
                     <Image
                         src={`/svg/arrow-white.svg`}
                         alt={'AI Medical Scriber'}
