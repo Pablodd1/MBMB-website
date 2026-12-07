@@ -16,6 +16,7 @@
 - **3-Way Venture Ecosystem:** Subtly cross-linked in [app/page.js](app/page.js), [app/layout.js](app/layout.js), and [public/llms.txt](public/llms.txt) with parent AI studio **AI Dynamic Pro** (`https://www.aidynamic.pro`) and sister hospitality AI **HotelRateIntel** (`https://hotelrateintel.com`).
 - **Google Review Loop:** Direct review link `https://g.page/r/CZqLBwVDebFbEBM/review` (4.9 ★ · 10 verified reviews).
 - **Unified Free vs. Paid Stack & Links:** See [MARKETING/UNIFIED_MARKETING_STACK.md](MARKETING/UNIFIED_MARKETING_STACK.md).
+- **Independent Execution Spec & Backlog:** See [MARKETING/MARKETING_EXECUTION_SPEC.md](MARKETING/MARKETING_EXECUTION_SPEC.md) (read this first in any standalone MBMB chat).
 
 ## 4. Form Security & PHI Rule
 - Maintain the 4-layer anti-bot spam shield in `UTILS/email.js` (`isBotOrSpamSubmission`) on `/my-api/consultations` and `/my-api/contact`.
