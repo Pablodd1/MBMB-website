@@ -11,6 +11,37 @@ import connect from "./connect";
 const RESEND_API_URL = "https://api.resend.com/emails";
 const BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
 
+export async function sendTelegramAlert(title, lines = []) {
+  const token = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
+  const chatId = (process.env.TELEGRAM_CHAT_ID || "").trim();
+  if (!token || !chatId) {
+    return { sent: false, skipped: true };
+  }
+  const text = [
+    `🩺 MBMB Alert — ${String(title || "New Lead").slice(0, 140)}`,
+    ...lines.filter(Boolean).map((l) => String(l).slice(0, 300)),
+    "https://medicalbillingmb.com",
+  ].join("\n");
+  try {
+    const res = await fetch(
+      `https://api.telegram.org/bot${token}/sendMessage`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text: text.slice(0, 3900),
+          disable_web_page_preview: true,
+        }),
+      },
+    );
+    return { sent: res.ok, status: res.status };
+  } catch (err) {
+    console.warn("MBMB Telegram alert warning:", err?.message);
+    return { sent: false, error: err?.message };
+  }
+}
+
 function getAdminRecipients() {
   const primary = process.env.ADMIN_EMAIL || "jasmel@medicalbillingmb.com";
   const backup = "jasmelacosta@gmail.com";
@@ -119,6 +150,25 @@ export async function sendBrevoTransactional({
     .map((item) => (typeof item === "string" ? item : item?.email || ""))
     .map((e) => e.trim())
     .filter(Boolean);
+
+  const adminSet = new Set(
+    [
+      process.env.ADMIN_EMAIL || "",
+      "jasmel@medicalbillingmb.com",
+      "jasmelacosta@gmail.com",
+    ]
+      .map((e) => e.trim().toLowerCase())
+      .filter(Boolean),
+  );
+  const isAdminAlert = toList.some((e) => adminSet.has(e.toLowerCase()));
+  if (isAdminAlert) {
+    const plainPreview = String(textContent || htmlContent || "")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 420);
+    await sendTelegramAlert(subject, plainPreview ? [plainPreview] : []);
+  }
 
   if (RESEND_API_KEY && toList.length > 0) {
     try {
