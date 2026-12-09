@@ -1,6 +1,6 @@
+import crypto from "crypto";
 import { MongoClient } from "mongodb";
 import { decryptData } from "./encrypt";
-import crypto from "crypto";
 
 const options = {
   maxPoolSize: 10,
@@ -12,8 +12,18 @@ let lastConnectionTime = 0;
 const TTL = 5 * 60 * 1000; // 5 minutes
 
 async function connect() {
-  const ENCRYPTION_KEY = crypto.createHash("sha256").update(process.env.SEK).digest();
-  const DECRYPTED_URI = decryptData(process.env.MONGODB_URI, ENCRYPTION_KEY);
+  const rawUri = String(process.env.MONGODB_URI || "").trim();
+  if (!rawUri) {
+    throw new Error("MONGODB_URI environment variable is required");
+  }
+  let resolvedUri = rawUri;
+  if (!/^mongodb(\+srv)?:\/\//i.test(rawUri)) {
+    const ENCRYPTION_KEY = crypto
+      .createHash("sha256")
+      .update(process.env.SEK)
+      .digest();
+    resolvedUri = decryptData(rawUri, ENCRYPTION_KEY);
+  }
 
   const now = Date.now();
   const isStale = !client || now - lastConnectionTime > TTL;
@@ -28,7 +38,7 @@ async function connect() {
     }
 
     try {
-      client = new MongoClient(DECRYPTED_URI, options);
+      client = new MongoClient(resolvedUri, options);
       await client.connect();
       lastConnectionTime = now;
       // Connection successful

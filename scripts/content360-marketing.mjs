@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DISTINCT_5_STYLES } from "./mbmb-social-styles.mjs";
 
 function loadEnvFile(filePath) {
   if (!fs.existsSync(filePath)) return;
@@ -239,7 +240,11 @@ async function fetchRawPost(uuid) {
 
 async function main() {
   const args = process.argv.slice(2);
-  const mode = args.includes("--activate-all") ? "activate-all" : "status";
+  const mode = args.includes("--distinct-5")
+    ? "distinct-5"
+    : args.includes("--activate-all")
+      ? "activate-all"
+      : "status";
 
   console.log(
     `\n=== Content360 MCP Status (Workspace: ${CONTENT360_WORKSPACE}) ===`,
@@ -251,6 +256,61 @@ async function main() {
     console.log(
       `- [ID: ${acc.id}] ${acc.provider.toUpperCase()} | ${acc.name} (${acc.username ? "@" + acc.username : "Business Profile"}) | Authorized: ${acc.authorized ? "✅ YES" : "⚠️ NO"}`,
     );
+  }
+
+  if (mode === "distinct-5") {
+    const accountTargets = [
+      {
+        id: 219359,
+        key: "instagram",
+        label: "Instagram (@medicalbillingmiami)",
+      },
+      { id: 143488, key: "facebook", label: "Facebook (@MiamiBeachmb)" },
+      { id: 143486, key: "gbp", label: "Google Business (MBMB)" },
+    ];
+    console.log(
+      `\n=== Creating Platform-Native Content360 Posts Across IG (219359), FB (143488) & GBP (143486) ===`,
+    );
+    for (const item of DISTINCT_5_STYLES) {
+      for (const target of accountTargets) {
+        const body = item.textByPlatform[target.key];
+        const ctaUrl = item.ctaUrls[target.key];
+        if (!body) continue;
+        const draftRes = await content360MCP("create-post-tool", {
+          account_ids: [target.id],
+          schedule: "draft",
+          content: body,
+        });
+        const uuid = draftRes.data?.post?.uuid;
+        if (!uuid) {
+          console.log(
+            `  WARN [${target.label}] ${item.title} ->`,
+            JSON.stringify(draftRes),
+          );
+          continue;
+        }
+        const rawPost = await fetchRawPost(uuid);
+        const nativeOptions = rawPost.versions?.[0]?.options || {};
+        await content360MCP("update-post-version-tool", {
+          uuid,
+          account_id: 0,
+          content: [{ body, url: ctaUrl }],
+          options: nativeOptions,
+        });
+        if (!args.includes("--draft")) {
+          const schedArgs =
+            item.schedule === "now" || !item.scheduledAt
+              ? { uuid, post_now: true }
+              : { uuid, scheduled_at: item.scheduledAt };
+          const schedRes = await content360MCP("schedule-post-tool", schedArgs);
+          console.log(
+            `  SCHEDULED [${target.label}] ${item.key} -> ${uuid} (${item.scheduledAt || "NOW"}) | Error: ${schedRes.isError}`,
+          );
+        } else {
+          console.log(`  DRAFTED [${target.label}] ${item.key} -> ${uuid}`);
+        }
+      }
+    }
   }
 
   if (mode === "activate-all") {
