@@ -259,56 +259,77 @@ async function main() {
   }
 
   if (mode === "distinct-5") {
-    const accountTargets = [
-      {
-        id: 219359,
-        key: "instagram",
-        label: "Instagram (@medicalbillingmiami)",
-      },
-      { id: 143488, key: "facebook", label: "Facebook (@MiamiBeachmb)" },
-      { id: 143486, key: "gbp", label: "Google Business (MBMB)" },
-    ];
     console.log(
-      `\n=== Creating Platform-Native Content360 Posts Across IG (219359), FB (143488) & GBP (143486) ===`,
+      `\n=== Creating Platform-Native Content360 Multi-Version Posts (IG 219359, FB 143488, GBP 143486) ===`,
     );
     for (const item of DISTINCT_5_STYLES) {
-      for (const target of accountTargets) {
-        const body = item.textByPlatform[target.key];
-        const ctaUrl = item.ctaUrls[target.key];
-        if (!body) continue;
-        const draftRes = await content360MCP("create-post-tool", {
-          account_ids: [target.id],
-          schedule: "draft",
-          content: body,
-        });
-        const uuid = draftRes.data?.post?.uuid;
-        if (!uuid) {
-          console.log(
-            `  WARN [${target.label}] ${item.title} ->`,
-            JSON.stringify(draftRes),
-          );
-          continue;
-        }
-        const rawPost = await fetchRawPost(uuid);
-        const nativeOptions = rawPost.versions?.[0]?.options || {};
-        await content360MCP("update-post-version-tool", {
-          uuid,
-          account_id: 0,
-          content: [{ body, url: ctaUrl }],
-          options: nativeOptions,
-        });
-        if (!args.includes("--draft")) {
-          const schedArgs =
-            item.schedule === "now" || !item.scheduledAt
-              ? { uuid, post_now: true }
-              : { uuid, scheduled_at: item.scheduledAt };
-          const schedRes = await content360MCP("schedule-post-tool", schedArgs);
-          console.log(
-            `  SCHEDULED [${target.label}] ${item.key} -> ${uuid} (${item.scheduledAt || "NOW"}) | Error: ${schedRes.isError}`,
-          );
-        } else {
-          console.log(`  DRAFTED [${target.label}] ${item.key} -> ${uuid}`);
-        }
+      const mediaArr = item.content360MediaId ? [item.content360MediaId] : [];
+      const draftRes = await content360MCP("create-post-tool", {
+        account_ids: MBMB_ALL_ACCOUNT_IDS,
+        schedule: "draft",
+        content: item.textByPlatform.facebook,
+      });
+      const uuid = draftRes.data?.post?.uuid;
+      if (!uuid) {
+        console.log(`  WARN ${item.title} ->`, JSON.stringify(draftRes));
+        continue;
+      }
+      await content360MCP("update-post-tool", {
+        uuid,
+        account_ids: MBMB_ALL_ACCOUNT_IDS,
+        versions: [
+          {
+            account_id: 0,
+            content: [
+              {
+                body: item.textByPlatform.facebook,
+                ...(mediaArr.length ? { media: mediaArr } : {}),
+                url: item.ctaUrls.facebook,
+              },
+            ],
+          },
+          {
+            account_id: 219359,
+            content: [
+              {
+                body: item.textByPlatform.instagram,
+                ...(mediaArr.length ? { media: mediaArr } : {}),
+              },
+            ],
+          },
+          {
+            account_id: 143488,
+            content: [
+              {
+                body: item.textByPlatform.facebook,
+                ...(mediaArr.length ? { media: mediaArr } : {}),
+                url: item.ctaUrls.facebook,
+              },
+            ],
+          },
+          {
+            account_id: 143486,
+            content: [
+              {
+                body: item.textByPlatform.gbp,
+                ...(mediaArr.length ? { media: mediaArr } : {}),
+                url: item.ctaUrls.gbp,
+              },
+            ],
+          },
+        ],
+      });
+      if (!args.includes("--draft")) {
+        const schedArgs =
+          item.schedule === "now" || !item.scheduledAt
+            ? { uuid, post_now: true }
+            : { uuid, scheduled_at: item.scheduledAt };
+        const schedRes = await content360MCP("schedule-post-tool", schedArgs);
+        console.log(
+          `  SCHEDULED ${item.key} -> ${uuid} (${item.scheduledAt || "NOW"}) | Error: ${schedRes.isError}`,
+        );
+      } else {
+        console.log(`  DRAFTED ${item.key} -> ${uuid}`);
       }
     }
   }

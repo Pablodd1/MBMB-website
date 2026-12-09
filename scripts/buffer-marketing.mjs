@@ -380,10 +380,21 @@ async function main() {
   if (mode === "status") return;
 
   if (mode === "distinct-5") {
-    const activeChannels = channels.filter((c) => !c.isDisconnected);
+    const linkedinOnly = args.includes("--linkedin-only");
+    const activeChannels = channels.filter((c) => {
+      if (c.isDisconnected) return false;
+      if (linkedinOnly) return c.service.toLowerCase().includes("linkedin");
+      return true;
+    });
     console.log(
-      `\n=== Queueing 5 Platform-Native MBMB Styles Across ${activeChannels.length} Active Buffer Channels ===`,
+      `\n=== Queueing 5 Platform-Native MBMB Styles Across ${activeChannels.length} Active Buffer Channels (linkedinOnly=${linkedinOnly}) ===`,
     );
+    if (activeChannels.length === 0) {
+      console.log(
+        "No matching active Buffer channels found. If using --linkedin-only, connect LinkedIn in Buffer first.",
+      );
+      return;
+    }
     for (const item of DISTINCT_5_STYLES) {
       for (const ch of activeChannels) {
         const rawSvc = ch.service.toLowerCase();

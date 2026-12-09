@@ -11,6 +11,7 @@ export const DISTINCT_5_STYLES = [
     schedule: "now",
     dueAt: "2026-12-10T10:00:00-05:00",
     scheduledAt: null,
+    content360MediaId: 3013964,
     imageUrl:
       "https://medicalbillingmb.com/raster/social/style2-week7-scrutiny-before-scrutiny.jpg",
     altText:
@@ -65,6 +66,7 @@ Call (786) 643-2099 | Bilingual Support (English & Español)`,
     schedule: "scheduled",
     dueAt: "2026-12-14T10:00:00-05:00",
     scheduledAt: "2026-12-14 10:00",
+    content360MediaId: 2895055,
     imageUrl:
       "https://medicalbillingmb.com/raster/social/style2-week2-denial-recovery.jpg",
     altText: "48-Hour Denial Recovery Scorecard — Medical Billing Miami Beach",
@@ -118,6 +120,7 @@ Call (786) 643-2099`,
     schedule: "scheduled",
     dueAt: "2026-12-21T10:00:00-05:00",
     scheduledAt: "2026-12-21 10:00",
+    content360MediaId: 2895059,
     imageUrl:
       "https://medicalbillingmb.com/raster/social/style2-week5-transparent-pricing.jpg",
     altText:
@@ -175,6 +178,7 @@ https://medicalbillingmb.com/consultation?utm_source=facebook&utm_medium=social&
     schedule: "scheduled",
     dueAt: "2026-12-28T10:00:00-05:00",
     scheduledAt: "2026-12-28 10:00",
+    content360MediaId: 2895056,
     imageUrl:
       "https://medicalbillingmb.com/raster/social/style2-week3-attorney-chronology.jpg",
     altText:
@@ -229,6 +233,7 @@ https://medicalbillingmb.com/for-attorneys?utm_source=facebook&utm_medium=social
     schedule: "scheduled",
     dueAt: "2027-01-04T10:00:00-05:00",
     scheduledAt: "2027-01-04 10:00",
+    content360MediaId: 2895057,
     imageUrl:
       "https://medicalbillingmb.com/raster/social/style2-week4-credentialing-scorecard.jpg",
     altText:
