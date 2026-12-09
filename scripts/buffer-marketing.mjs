@@ -35,7 +35,7 @@ if (!BUFFER_API_KEY) {
   process.exit(1);
 }
 
-const ORG_ID = "69e206bc90f427a8de07a907";
+const FALLBACK_ORG_ID = process.env.BUFFER_ORG_ID || "69e206bc90f427a8de07a907";
 const CHANNELS = {
   instagram: "69e40fcc031bfa423c1bba9b", // @medicalbillingmiami (Instagram Business)
   linkedin: "69e40c02031bfa423c1ba626", // Medical Billing Miami Beach (LinkedIn Page)
@@ -319,6 +319,12 @@ async function main() {
                 ? "draft"
                 : "status";
 
+  const accData = await bufferGraphQL(
+    "query { account { email organizations { id name } } }",
+  );
+  const orgId =
+    accData?.data?.account?.organizations?.[0]?.id || FALLBACK_ORG_ID;
+
   const statusData = await bufferGraphQL(
     `query($orgId: OrganizationId!) {
       channels(input: { organizationId: $orgId }) {
@@ -343,11 +349,13 @@ async function main() {
         }
       }
     }`,
-    { orgId: ORG_ID },
+    { orgId },
   );
 
   const channels = statusData?.data?.channels || [];
-  console.log("\n=== Connected Buffer Channels ===");
+  console.log(
+    `\n=== Connected Buffer Channels (Org: ${orgId} | ${accData?.data?.account?.email || "unknown"}) ===`,
+  );
   for (const ch of channels) {
     console.log(
       `- [${ch.service.toUpperCase()}] ${ch.displayName} (ID: ${ch.id}, Disconnected: ${ch.isDisconnected}, Queue Paused: ${ch.isQueuePaused})`,
