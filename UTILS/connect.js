@@ -5,6 +5,8 @@ import { decryptData } from "./encrypt";
 const options = {
   maxPoolSize: 10,
   socketTimeoutMS: 30000,
+  serverSelectionTimeoutMS: 5000,
+  connectTimeoutMS: 5000,
 };
 
 let client;
