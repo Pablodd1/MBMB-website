@@ -81,7 +81,38 @@ async function main() {
     throw new Error("RESEND_API_KEY is required in .env.local for --send");
   }
 
+  // Deliverability circuit breaker: inspect recent account bounces/complaints before sending
+  const recentRes = await fetch("https://api.resend.com/emails?limit=100", {
+    headers: { Authorization: `Bearer ${RESEND_API_KEY}` },
+  });
+  const suppressed = new Set();
+  if (recentRes.ok) {
+    const recentJson = await recentRes.json();
+    const rows = recentJson.data || [];
+    let bounces = 0;
+    let complaints = 0;
+    for (const r of rows) {
+      if (r.last_event === "bounced") {
+        bounces += 1;
+        for (const e of r.to || []) suppressed.add(String(e).toLowerCase());
+      } else if (r.last_event === "complained") {
+        complaints += 1;
+        for (const e of r.to || []) suppressed.add(String(e).toLowerCase());
+      }
+    }
+    const bounceRate = rows.length ? (bounces / rows.length) * 100 : 0;
+    if (complaints > 0 || bounceRate >= 5.0) {
+      throw new Error(
+        `CIRCUIT BREAKER TRIGGERED: Account bounce rate ${bounceRate.toFixed(1)}% or complaints=${complaints}. Refusing outbound send to protect Resend reputation.`,
+      );
+    }
+  }
+
   for (const q of queue) {
+    if (suppressed.has(q.email.toLowerCase())) {
+      console.log(`  SKIP (suppressed bounce) -> ${q.email}`);
+      continue;
+    }
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: {
