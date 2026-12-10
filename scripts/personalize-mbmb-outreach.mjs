@@ -51,21 +51,47 @@ function firstNameOf(dm) {
     : "";
 }
 
+function shortOrgName(org, maxLen = 30) {
+  const clean = String(org || "")
+    .replace(
+      /,?\s*\b(p\.?a\.?|p\.?l\.?l\.?c\.?|l\.?l\.?c\.?|inc\.?|md\s*,?\s*pa|md|facs)\b\.?/gi,
+      "",
+    )
+    .replace(/,\s*a\s+law\s+firm/gi, "")
+    .replace(/\s*-\s*(se hialeah office|north miami)/i, "")
+    .replace(/\s+by\s+dr\.?\s+.+$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (clean.length <= maxLen) return clean;
+  const words = clean.split(" ");
+  let out = "";
+  for (const w of words) {
+    const next = out ? `${out} ${w}` : w;
+    if (next.length > maxLen) break;
+    out = next;
+  }
+  return (out || words[0] || clean).replace(/[,:;-\s]+$/, "");
+}
+
 async function generateWithOllama(lead) {
   const isAttorney = lead.audience === "attorney";
   const first =
     firstNameOf(lead.decision_maker) || (isAttorney ? "Team" : "Doctor");
   const org = lead.organization_name;
+  const shortOrg = shortOrgName(org, 28);
+  const exampleSubj = isAttorney
+    ? `re: ${shortOrg.toLowerCase()} chronology`
+    : `re: 20 denied claims (${shortOrg.toLowerCase()})`;
   const prompt = `You are Jasmel Acosta, Founder of Medical Billing Miami Beach (MBMB) at 401 69th St, Miami Beach, FL.
-Write a calm peer note to ${first} at "${org}" (${lead.specialty} in ${lead.city || "Miami"}, FL).
+Write a calm peer note to ${first} at "${shortOrg}" (${lead.specialty} in ${lead.city || "Miami"}, FL).
 Offer: ${
     isAttorney
       ? "72-hour 1-case source-linked medical billing chronology & EOB Charge-to-Balance reconciliation pilot (Excel + PDF)"
       : "Free 48-hour 20-claim denial & Modifier 25/59 scrutiny benchmark directly inside their existing EHR ($0 setup)"
   }.
 Rules:
-- Lowercase, natural 3-5 word subject line (no exclamation marks, no spam triggers).
-- One concise 18-24 word opening sentence tailored to ${org} in ${lead.city || "Miami"}.
+- Lowercase, natural subject line with complete words (example: "${exampleSubj}"), NEVER cut a word in half, NEVER use "medical billing support", no exclamation marks.
+- One concise 16-22 word opening sentence addressed TO ${first} at ${shortOrg} explaining why MBMB in Miami Beach is reaching out (NOT saying "we are exploring a pilot project").
 - Return strictly valid JSON: {"subject":"...","opener":"..."}`;
 
   try {
@@ -77,7 +103,7 @@ Rules:
         prompt,
         stream: false,
         format: "json",
-        options: { temperature: 0.25, num_predict: 110 },
+        options: { temperature: 0.25, num_predict: 120 },
       }),
       signal: AbortSignal.timeout(20000),
     });
@@ -85,11 +111,21 @@ Rules:
       const data = await res.json();
       const parsed = JSON.parse(String(data.response || "{}"));
       if (parsed.subject && parsed.opener) {
+        let subj = String(parsed.subject)
+          .trim()
+          .toLowerCase()
+          .replace(/!/g, "")
+          .replace(/,\s*(chronology|billing)/g, " $1")
+          .replace(/\s+/g, " ");
+        if (
+          (subj.includes("(") && !subj.includes(")")) ||
+          /medical billing support/i.test(subj) ||
+          subj.length < 8
+        ) {
+          subj = exampleSubj;
+        }
         return {
-          subject: String(parsed.subject)
-            .trim()
-            .toLowerCase()
-            .replace(/!/g, ""),
+          subject: subj,
           opener: String(parsed.opener).trim(),
           generated_by: `ollama:${OLLAMA_MODEL}`,
         };
@@ -99,22 +135,11 @@ Rules:
     // fallback below
   }
 
-  const cleanOrg = org
-    .replace(
-      /,?\s*\b(p\.?a\.?|p\.?l\.?l\.?c\.?|l\.?l\.?c\.?|inc\.?|md\s+pa)\b\.?/gi,
-      "",
-    )
-    .replace(/,\s*a\s+law\s+firm/gi, "")
-    .replace(/\s+/g, " ")
-    .trim();
-
   return {
-    subject: isAttorney
-      ? `re: ${cleanOrg.toLowerCase().slice(0, 28)} billing chronology`
-      : `re: 20 denied claims (${cleanOrg.toLowerCase().slice(0, 24)})`,
+    subject: exampleSubj,
     opener: isAttorney
       ? `Reached out because our U.S. AAPC-certified coders help Miami litigation teams reconcile hospital and physician ledgers before mediation.`
-      : `Reached out because ${org} handles high-volume ${lead.specialty} claims in ${lead.city || "Miami"} where CO-16 and Modifier 25/59 denials often go unworked.`,
+      : `Reached out because ${shortOrg} handles high-volume ${lead.specialty} claims in ${lead.city || "Miami"} where CO-16 and Modifier 25/59 denials often go unworked.`,
     generated_by: "deterministic_fallback",
   };
 }

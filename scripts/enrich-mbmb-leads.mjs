@@ -66,6 +66,29 @@ const AGGREGATOR_HOSTS = new Set([
   "martindale.com",
   "lawyers.com",
   "superlawyers.com",
+  "drmedhealth.com",
+  "patientfusion.com",
+  "healow.com",
+  "solutionreach.com",
+  "klara.com",
+  "phreesia.com",
+  "eclinicalworks.com",
+  "athenahealth.com",
+  "tebra.com",
+  "kareo.com",
+  "simplepractice.com",
+  "psychologytoday.com",
+  "solvhealth.com",
+  "ratemds.com",
+  "castleconnolly.com",
+  "md.com",
+  "npino.com",
+  "opennpi.com",
+  "miamiherald.com",
+  "local10.com",
+  "nbcmiami.com",
+  "cbsnews.com",
+  "sun-sentinel.com",
 ]);
 
 const BAD_EMAIL_PARTS = [
@@ -81,9 +104,16 @@ const BAD_EMAIL_PARTS = [
   "weebly.com",
   "godaddy.com",
   "cloudflare",
+  "drmedhealth.com",
+  "patientfusion.com",
+  "healow.com",
+  "eclinicalworks.com",
+  "athenahealth.com",
+  "zocdoc.com",
   "noreply@",
   "no-reply@",
   "donotreply@",
+  "epleadings@",
   ".png",
   ".jpg",
   ".jpeg",
@@ -315,6 +345,65 @@ async function runWithConcurrency(items, limit, fn) {
   await Promise.all(workers);
 }
 
+async function fetchOverpassClinics() {
+  const query = `[out:json][timeout:25];
+(
+  node["amenity"~"clinic|doctors"](25.60,-80.45,26.35,-80.08);
+  way["amenity"~"clinic|doctors"](25.60,-80.45,26.35,-80.08);
+);
+out center tags 150;`;
+  try {
+    const res = await fetch("https://overpass-api.de/api/interpreter", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: `data=${encodeURIComponent(query)}`,
+      signal: AbortSignal.timeout(25000),
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    const out = [];
+    for (const el of data.elements || []) {
+      const t = el.tags || {};
+      const name = String(t.name || "").trim();
+      const site = String(t.website || t["contact:website"] || "").trim();
+      const email = String(t.email || t["contact:email"] || "")
+        .trim()
+        .toLowerCase();
+      if (!name || (!site && !email)) continue;
+      if (
+        /(baptist|mount sinai|jackson memorial|cleveland clinic|university of miami|umiami|nicklaus|hca |memorial regional|adventhealth|va medical|minuteclinic|cvs|walgreens|planned parenthood)/i.test(
+          name,
+        )
+      ) {
+        continue;
+      }
+      out.push({
+        audience: "provider",
+        npi: "",
+        organization_name: name,
+        specialty: String(
+          t["healthcare:speciality"] ||
+            t.healthcare ||
+            "Independent Medical Clinic",
+        ),
+        city: String(t["addr:city"] || "Miami"),
+        state: "FL",
+        phone: String(t.phone || t["contact:phone"] || ""),
+        email: BAD_EMAIL_PARTS.some((b) => email.includes(b)) ? "" : email,
+        website: site,
+        decision_maker: "",
+        decision_maker_title: "",
+        offer_hook:
+          "Free 48-Hr 20-Claim Denial & Modifier 25/59 Audit ($0 Setup)",
+        mx_verified: false,
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 async function main() {
   const legalRows = parseCsv(LEGAL_CSV).map((r) => ({
     audience: "attorney",
@@ -354,21 +443,110 @@ async function main() {
       mx_verified: false,
     }));
 
-  const leads = [...legalRows, ...providerRows];
+  const osmClinics = await fetchOverpassClinics();
+  const seenNames = new Set(
+    [...legalRows, ...providerRows].map((x) =>
+      x.organization_name.toLowerCase(),
+    ),
+  );
+  const uniqueOsm = osmClinics.filter(
+    (c) => !seenNames.has(c.organization_name.toLowerCase()),
+  );
+  for (const c of uniqueOsm) {
+    seenNames.add(c.organization_name.toLowerCase());
+  }
+
+  // Merge verified South Florida insurance medical clinics from local portfolio dataset (deduped by domain & name)
+  const localHealthLeads = [];
+  const aidpEnriched = path.resolve(
+    ROOT,
+    "..",
+    "ai-dynamics-v2-gitrepo",
+    "data",
+    "leads",
+    "miami-b2b-leads-enriched.json",
+  );
+  if (fs.existsSync(aidpEnriched)) {
+    try {
+      const rawAidp = JSON.parse(fs.readFileSync(aidpEnriched, "utf8"));
+      const seenDomains = new Set(
+        legalRows
+          .map((x) =>
+            String(x.email || "")
+              .split("@")[1]
+              ?.toLowerCase(),
+          )
+          .filter(Boolean),
+      );
+      for (const c of rawAidp.leads || []) {
+        const em = String(c.email || "")
+          .trim()
+          .toLowerCase();
+        if (!em || !c.mx_verified) continue;
+        if (!/medical clinic/i.test(String(c.category || ""))) continue;
+        if (
+          /(cosmetic surgery|plastic surgeon|medspa|aesthetics|best hgh)/i.test(
+            `${c.business_name} ${c.category}`,
+          )
+        ) {
+          continue;
+        }
+        const dom = em.split("@")[1] || "";
+        if (!dom || BAD_EMAIL_PARTS.some((b) => em.includes(b))) continue;
+        if (
+          !["gmail.com", "yahoo.com", "hotmail.com", "outlook.com"].includes(
+            dom,
+          )
+        ) {
+          if (seenDomains.has(dom)) continue;
+          seenDomains.add(dom);
+        }
+        const lname = String(c.business_name || "").toLowerCase();
+        if (seenNames.has(lname)) continue;
+        seenNames.add(lname);
+        localHealthLeads.push({
+          audience: "provider",
+          npi: "",
+          organization_name: c.business_name,
+          specialty: c.category || "Medical Clinic",
+          city: c.neighborhood || "Miami",
+          state: "FL",
+          phone: c.phone || "",
+          email: em,
+          website: c.website || "",
+          decision_maker: c.decision_maker || "",
+          decision_maker_title: c.decision_maker_title || "",
+          offer_hook:
+            "Free 48-Hr 20-Claim Denial & Modifier 25/59 Audit ($0 Setup)",
+          mx_verified: true,
+        });
+      }
+    } catch {
+      // ignore optional local file read
+    }
+  }
+
+  const leads = [
+    ...legalRows,
+    ...localHealthLeads,
+    ...uniqueOsm,
+    ...providerRows,
+  ];
   console.log(
-    `Loaded ${legalRows.length} law firms + ${providerRows.length} clinics. Enriching decision-makers, websites & MX records...`,
+    `Loaded ${legalRows.length} law firms + ${localHealthLeads.length} verified Miami clinics + ${uniqueOsm.length} OSM clinics + ${providerRows.length} NPI clinics. Enriching decision-makers, websites & MX records...`,
   );
 
   await runWithConcurrency(
-    leads.filter((l) => l.audience === "provider"),
+    leads.filter((l) => l.audience === "provider" && l.npi),
     6,
     enrichNpiOfficial,
   );
 
   await runWithConcurrency(
-    leads.filter((l) => l.audience === "provider" && !l.website),
-    3,
+    leads.filter((l) => l.audience === "provider" && !l.website).slice(0, 20),
+    2,
     async (lead) => {
+      await new Promise((r) => setTimeout(r, 450));
       const q = `"${lead.organization_name}" ${lead.city} FL`;
       const ddg = await fetchTextSafe(
         `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`,
