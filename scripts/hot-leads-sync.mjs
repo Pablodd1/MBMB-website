@@ -1,22 +1,34 @@
-import fs from 'fs';
-import path from 'path';
+#!/usr/bin/env node
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
-const envFile = fs.readFileSync(path.resolve(process.cwd(), '.env.local'), 'utf8');
-const brevoMatch = envFile.match(/BREVO_API_KEY=["']?([^"'\r\n]+)["']?/);
-const BREVO_API_KEY = brevoMatch ? brevoMatch[1].trim() : process.env.BREVO_API_KEY;
+function loadEnvFile(filePath) {
+  if (!fs.existsSync(filePath)) return;
+  for (const line of fs.readFileSync(filePath, 'utf8').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#') || !trimmed.includes('=')) continue;
+    const eqIdx = trimmed.indexOf('=');
+    const key = trimmed.slice(0, eqIdx).trim();
+    const val = trimmed.slice(eqIdx + 1).trim().replace(/^['"]|['"]$/g, '');
+    if (!process.env[key] && val && val !== '[SENSITIVE]') process.env[key] = val;
+  }
+}
 
-if (!BREVO_API_KEY) {
-  console.error('Missing BREVO_API_KEY');
+const ROOT = path.resolve(import.meta.dirname, '..');
+loadEnvFile(path.join(ROOT, '.env.local'));
+loadEnvFile(path.join(ROOT, '.env'));
+loadEnvFile(path.join(os.homedir(), '.env'));
+
+const RESEND_API_KEY = (process.env.RESEND_API_KEY || '').trim();
+if (!RESEND_API_KEY) {
+  console.error('Missing RESEND_API_KEY in .env.local or environment.');
   process.exit(1);
 }
 
-const headers = {
-  accept: 'application/json',
-  'content-type': 'application/json',
-  'api-key': BREVO_API_KEY,
-};
+const ENRICHED_JSON = path.join(ROOT, 'MARKETING', 'leads', 'mbmb-leads-enriched.json');
+const SENT_LOG_JSON = path.join(ROOT, 'MARKETING', 'leads', 'mbmb-resend-sent-log.json');
 
-// Authentic 3-sentence plain-text personal note (looks typed by hand from Jasmel's desk/iPhone)
 export function buildPersonalPlainTextNote({ firstName, orgName, isAttorney = false }) {
   const greeting = firstName ? `Hi ${firstName},` : 'Hi there,';
   if (isAttorney) {
@@ -24,7 +36,7 @@ export function buildPersonalPlainTextNote({ firstName, orgName, isAttorney = fa
       subject: orgName ? `Quick question re: ${orgName} medical bill chronologies` : 'Quick question re: injury billing chronologies',
       textContent: `${greeting}
 
-Saw you checked out our page at Medical Billing Miami Beach this week. If your team has a messy Personal Injury file sitting on a desk right now, send us 1 case—our U.S. AAPC coders will turn around a Bates-linked chronology (Excel + PDF) with duplicate CPT charges flagged and EOBs reconciled in 72 hours.
+Saw our earlier note went through cleanly this week. If your team has a messy Personal Injury file sitting on a desk right now, send us 1 case—our U.S. AAPC coders will turn around a Bates-linked chronology (Excel + PDF) with duplicate CPT charges flagged and EOBs reconciled in 72 hours.
 
 Want me to send over a 1-page redacted sample table first so you can see the exact layout?
 
@@ -40,7 +52,7 @@ https://medicalbillingmb.com/for-attorneys`,
     subject: orgName ? `20 denied claims test for ${orgName}` : 'Quick question — 20 denied claims test',
     textContent: `${greeting}
 
-Saw you visited Medical Billing Miami Beach recently. Instead of a sales pitch, if you have 20 denied or underpaid claims sitting in your EHR right now, our U.S. AAPC-certified fulfillment team will audit them in 48 hours and estimate the recoverable dollars—free.
+Following up briefly from Medical Billing Miami Beach. Instead of a sales pitch, if you have 20 denied or underpaid claims sitting in your EHR right now, our U.S. AAPC-certified fulfillment team will audit them in 48 hours and estimate the recoverable dollars—free.
 
 Are you open to a quick 10-minute call this week, or should I send over the 1-page instructions?
 
@@ -52,110 +64,124 @@ https://medicalbillingmb.com/for-providers`,
   };
 }
 
-async function fetchEvents(eventType, limit = 100) {
-  const res = await fetch(`https://api.brevo.com/v3/smtp/statistics/events?limit=${limit}&event=${eventType}&days=30`, {
-    headers,
+async function fetchResendEmails(limit = 100) {
+  const res = await fetch(`https://api.resend.com/emails?limit=${limit}`, {
+    headers: {
+      Accept: 'application/json',
+      Authorization: `Bearer ${RESEND_API_KEY}`,
+    },
   });
   if (!res.ok) {
-    console.warn(`Warning fetching ${eventType}:`, res.status, await res.text());
-    return [];
+    throw new Error(`Resend API error (${res.status}): ${await res.text()}`);
   }
   const data = await res.json();
-  return data.events || [];
+  return data.data || [];
 }
 
 async function run() {
-  console.log('=== MBMB HOT LEADS RADAR & HUMAN FOLLOW-UP ENGINE (LAST 30 DAYS) ===\n');
+  console.log('=== MBMB RESEND TELEMETRY & PERSONAL FOLLOW-UP SYNC ===\n');
 
-  const clickedEvents = await fetchEvents('clicks', 100);
-  const openedEvents = await fetchEvents('opened', 100);
+  const [emails, enrichedRaw, sentLog] = await Promise.all([
+    fetchResendEmails(100),
+    fs.existsSync(ENRICHED_JSON) ? JSON.parse(fs.readFileSync(ENRICHED_JSON, 'utf8')) : { leads: [] },
+    fs.existsSync(SENT_LOG_JSON) ? JSON.parse(fs.readFileSync(SENT_LOG_JSON, 'utf8')) : {},
+  ]);
 
-  const leadsMap = new Map();
+  const leadIndex = new Map();
+  for (const row of enrichedRaw.leads || []) {
+    if (row.email) leadIndex.set(String(row.email).toLowerCase().trim(), row);
+  }
 
-  for (const ev of openedEvents) {
-    const email = (ev.email || '').toLowerCase();
-    if (!email || email.includes('medicalbillingmb.com') || email.includes('jasmel')) continue;
-    if (!leadsMap.has(email)) {
-      leadsMap.set(email, { email, opens: 0, clicks: 0, lastSubject: ev.subject, lastDate: ev.date, links: [] });
+  const mbmbEvents = emails.filter((e) => String(e.from || '').toLowerCase().includes('medicalbillingmb.com'));
+  const suppressed = new Set();
+  const byEmail = new Map();
+
+  for (const ev of mbmbEvents) {
+    const to = String((ev.to && ev.to[0]) || '').toLowerCase().trim();
+    if (!to || to.includes('medicalbillingmb.com') || to.includes('jasmel')) continue;
+
+    if (ev.last_event === 'bounced' || ev.last_event === 'complained') {
+      suppressed.add(to);
     }
-    const entry = leadsMap.get(email);
-    entry.opens += 1;
-    if (ev.date > entry.lastDate) entry.lastDate = ev.date;
-  }
 
-  for (const ev of clickedEvents) {
-    const email = (ev.email || '').toLowerCase();
-    if (!email || email.includes('medicalbillingmb.com') || email.includes('jasmel')) continue;
-    if (!leadsMap.has(email)) {
-      leadsMap.set(email, { email, opens: 0, clicks: 0, lastSubject: ev.subject, lastDate: ev.date, links: [] });
+    const meta = leadIndex.get(to) || {};
+    const cur = byEmail.get(to) || {
+      email: to,
+      orgName: meta.organization_name || sentLog[to]?.org || '',
+      audience: meta.audience || sentLog[to]?.audience || '',
+      phone: meta.phone || '',
+      events: [],
+      clicks: 0,
+      opens: 0,
+      delivered: 0,
+      lastEvent: ev.last_event,
+      lastDate: ev.created_at,
+    };
+
+    cur.events.push(ev.last_event);
+    if (ev.last_event === 'clicked') cur.clicks += 1;
+    if (ev.last_event === 'opened') cur.opens += 1;
+    if (ev.last_event === 'delivered') cur.delivered += 1;
+    if (String(ev.created_at) > String(cur.lastDate)) {
+      cur.lastDate = ev.created_at;
+      cur.lastEvent = ev.last_event;
     }
-    const entry = leadsMap.get(email);
-    entry.clicks += 1;
-    if (ev.link && !entry.links.includes(ev.link)) entry.links.push(ev.link);
-    if (ev.date > entry.lastDate) entry.lastDate = ev.date;
+    byEmail.set(to, cur);
   }
 
-  const sorted = Array.from(leadsMap.values()).sort((a, b) => {
-    if (b.clicks !== a.clicks) return b.clicks - a.clicks;
-    return b.opens - a.opens;
-  });
+  const clean = [...byEmail.values()]
+    .filter((x) => !suppressed.has(x.email))
+    .sort((a, b) => (b.clicks - a.clicks) || (b.opens - a.opens) || String(b.lastDate).localeCompare(String(a.lastDate)));
 
-  console.log(`Total Engaged Prospects Found: ${sorted.length}`);
-  console.log(`Prospects Who Clicked Links: ${sorted.filter((x) => x.clicks > 0).length}`);
-  console.log(`Prospects Who Opened Emails: ${sorted.filter((x) => x.opens > 0).length}\n`);
+  console.log(`MBMB Resend Emails Scanned (last 100 global): ${mbmbEvents.length}`);
+  console.log(`Active Clean Contacts Tracked: ${clean.length} | Suppressed/Bounced: ${suppressed.size}\n`);
 
-  const topLeads = sorted.slice(0, 15);
-  for (const lead of topLeads) {
-    try {
-      const cRes = await fetch(`https://api.brevo.com/v3/contacts/${encodeURIComponent(lead.email)}`, { headers });
-      if (cRes.ok) {
-        const cData = await cRes.json();
-        lead.firstName = cData.attributes?.FIRSTNAME || '';
-        lead.lastName = cData.attributes?.LASTNAME || '';
-        lead.company = cData.attributes?.COMPANY || cData.attributes?.ORGANIZATION || '';
-        lead.phone = cData.attributes?.PHONE || cData.attributes?.SMS || '';
-      }
-    } catch {}
-  }
-
-  console.log('--- TOP ENGAGED LEADS ---');
-  topLeads.forEach((l, idx) => {
+  console.log('--- TOP TRACKED CONTACTS ---');
+  clean.slice(0, 20).forEach((l, idx) => {
     console.log(
-      `${idx + 1}. ${l.email} | Name: ${l.firstName || '-'} ${l.lastName || '-'} | Org: ${l.company || '-'} | Clicks: ${l.clicks} | Opens: ${l.opens} | Last: ${l.lastDate}`
+      `${idx + 1}. ${l.email} | Org: ${l.orgName || '-'} | Status: ${l.lastEvent} | Clicks: ${l.clicks} | Opens: ${l.opens} | Last: ${l.lastDate}`
     );
-    if (l.links.length > 0) {
-      console.log(`   Links clicked: ${l.links.join(', ')}`);
-    }
   });
 
-  // Check if user passed --send-personal-note <email>
   const sendIdx = process.argv.indexOf('--send-personal-note');
   if (sendIdx !== -1 && process.argv[sendIdx + 1]) {
     const targetEmail = process.argv[sendIdx + 1].trim().toLowerCase();
-    const matched = topLeads.find((x) => x.email === targetEmail) || { email: targetEmail, firstName: '', company: '' };
+    if (suppressed.has(targetEmail)) {
+      console.error(`Blocked: ${targetEmail} previously bounced or complained.`);
+      process.exit(1);
+    }
+    const matched = byEmail.get(targetEmail) || leadIndex.get(targetEmail) || {};
+    const isAttorney = /attorney|legal/i.test(String(matched.audience || ''));
     const note = buildPersonalPlainTextNote({
-      firstName: matched.firstName,
-      orgName: matched.company,
-      isAttorney: false,
+      firstName: matched.first_name || '',
+      orgName: matched.orgName || matched.organization_name || '',
+      isAttorney,
     });
-    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+    const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
-      headers,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${RESEND_API_KEY}`,
+      },
       body: JSON.stringify({
-        sender: { name: 'Jasmel Acosta', email: 'Jasmel@medicalbillingmb.com' },
-        to: [{ email: targetEmail }],
-        replyTo: { name: 'Jasmel Acosta', email: 'Jasmel@medicalbillingmb.com' },
+        from: 'Jasmel Acosta <jasmel@medicalbillingmb.com>',
+        to: [targetEmail],
+        reply_to: 'jasmel@medicalbillingmb.com',
         subject: note.subject,
-        textContent: note.textContent,
+        text: note.textContent,
       }),
     });
-    console.log(`\nSent personal plain-text note to ${targetEmail}: HTTP ${res.status}`);
+    const out = await res.json().catch(() => ({}));
+    console.log(`\nSent personal plain-text Resend note to ${targetEmail}: HTTP ${res.status}`, JSON.stringify(out));
   } else {
     console.log('\n--- READY-TO-SEND PLAIN-TEXT PERSONAL NOTE PREVIEW ---');
     const sample = buildPersonalPlainTextNote({ firstName: 'Dr.', orgName: 'Your Practice', isAttorney: false });
     console.log(`Subject: ${sample.subject}\n\n${sample.textContent}`);
-    console.log('\n(Run `node scripts/hot-leads-sync.mjs --send-personal-note <email>` to send this plain-text personal note to any warm lead.)');
+    console.log('\n(Run `node scripts/hot-leads-sync.mjs --send-personal-note <email>` to dispatch via Resend.)');
   }
 }
 
-run().catch((e) => console.error(e));
+run().catch((e) => {
+  console.error(e.message || e);
+  process.exitCode = 1;
+});
