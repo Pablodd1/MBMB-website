@@ -3,6 +3,7 @@ import {
   sendBrevoTransactional,
   syncBrevoContact,
   getAdminRecipients,
+  isBotOrSpamSubmission,
 } from "@UTILS/email";
 
 export const dynamic = 'force-dynamic';
@@ -88,6 +89,20 @@ export async function POST(req) {
         { error: "Missing required fields: name, email, selected_slot" },
         { status: 400 }
       );
+    }
+
+    const spamCheck = isBotOrSpamSubmission({
+      fullName: name,
+      email,
+      phone: phone || "",
+      orgName: practice || "",
+      message: challenge || "",
+      honeypot: body.website || body._hp || "",
+      formLoadedAt: body.formLoadedAt || 0,
+    });
+    if (spamCheck.isSpam) {
+      console.warn("Blocked bot/spam booking submission:", spamCheck.reason, email, name);
+      return NextResponse.json({ success: true, filtered: true, message: "Booking confirmed" }, { status: 200 });
     }
 
     const slotLabel = typeof selected_slot === 'string'

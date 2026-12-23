@@ -73,9 +73,25 @@ function looksGibberishToken(str = "") {
   return false;
 }
 
+const INVALID_NANP_AREA_REGEX = /^(?:[01]\d\d|\d11|555|532|521|522|533|544|566|577|588)/;
+
+function isSuspiciousPhone(phone = "") {
+  const digits = String(phone || "").replace(/\D/g, "");
+  if (!digits) return false;
+  const nanp = digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
+  if (nanp.length === 10) {
+    if (/^(\d)\1{9}$/.test(nanp) || nanp === "1234567890" || nanp === "0123456789") {
+      return true;
+    }
+    if (INVALID_NANP_AREA_REGEX.test(nanp)) return true;
+  }
+  return false;
+}
+
 export function isBotOrSpamSubmission({
   fullName = "",
   email = "",
+  phone = "",
   orgName = "",
   message = "",
   honeypot = "",
@@ -92,13 +108,17 @@ export function isBotOrSpamSubmission({
     }
   }
 
+  if (isSuspiciousPhone(phone)) {
+    return { isSpam: true, reason: "invalid_phone" };
+  }
+
   const emailLower = String(email).trim().toLowerCase();
   const domain = emailLower.split("@")[1] || "";
   const localPart = emailLower.split("@")[0] || "";
 
   if (
     DISPOSABLE_OR_TEST_DOMAINS.has(domain) ||
-    /(hedgestoneadvisors\.com|panelready\.co)/i.test(domain)
+    /(hedgestoneadvisors\.com|panelready\.co|trustedvirtualteam\.com)/i.test(domain)
   ) {
     return { isSpam: true, reason: "disposable_or_vendor_domain" };
   }

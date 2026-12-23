@@ -27,6 +27,7 @@ export async function POST(req) {
     const spamCheck = isBotOrSpamSubmission({
       fullName: query.fullName,
       email: query.email,
+      phone: query.phone || "",
       orgName,
       message: query.message || "",
       honeypot: query.website || query.companyWebsite || "",

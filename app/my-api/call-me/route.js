@@ -44,6 +44,7 @@ export async function POST(req) {
     const spamCheck = isBotOrSpamSubmission({
       fullName,
       email: validEmail ? email : "callback@medicalbillingmb.com",
+      phone,
       orgName: "",
       message: topic,
       honeypot: body.website || "",
@@ -199,6 +200,15 @@ export async function POST(req) {
         email,
         fullName,
         isAttorney,
+      }).catch(() => {});
+    } else if (validEmail) {
+      const contactText = `Hi ${firstName},\n\nGot your ${mode === "text" ? "SMS" : "callback"} request at Medical Billing Miami Beach.\n\nIf you need to reach Jasmel Acosta directly before we connect:\nPhone / Text: (786) 643-2099\nEmail: Jasmel@medicalbillingmb.com\nWebsite: https://medicalbillingmb.com\n\nBest,\nJasmel Acosta\nMedical Billing Miami Beach`;
+      await sendBrevoTransactional({
+        to: [{ email, name: fullName }],
+        subject: "Got your request — Jasmel Acosta @ Medical Billing Miami Beach ((786) 643-2099)",
+        htmlContent: `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;max-width:540px;color:#1e293b;font-size:15px;line-height:1.65;"><p>Hi ${firstName},</p><p>Got your ${mode === "text" ? "SMS" : "callback"} request at <strong>Medical Billing Miami Beach</strong>.</p><p>Here is my direct contact info if you want to reach out sooner: call or text <strong><a href="tel:+17866432099" style="color:#0066CC;text-decoration:none;">(786) 643-2099</a></strong>, or reply to <a href="mailto:Jasmel@medicalbillingmb.com" style="color:#0066CC;">Jasmel@medicalbillingmb.com</a>.</p><p style="margin-top:20px;">Best,<br/><strong>Jasmel Acosta</strong><br/>Medical Billing Miami Beach · <a href="https://medicalbillingmb.com" style="color:#0066CC;">medicalbillingmb.com</a></p></div>`,
+        textContent: contactText,
+        tags: [`mbmb-${mode}-confirmation`],
       }).catch(() => {});
     }
 

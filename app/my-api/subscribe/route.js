@@ -5,6 +5,7 @@ import {
   scheduleDay3FollowUpEmail,
   buildFiveOptionConnectHubHtml,
   getAdminRecipients,
+  isBotOrSpamSubmission,
 } from "@UTILS/email";
 
 export async function POST(req) {
@@ -16,6 +17,16 @@ export async function POST(req) {
 
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return NextResponse.json({ message: "Invalid email address" }, { status: 400 });
+    }
+
+    const spamCheck = isBotOrSpamSubmission({
+      email,
+      honeypot: typeof body === "object" ? (body.website || body._hp || "") : "",
+      formLoadedAt: typeof body === "object" ? (body.formLoadedAt || 0) : 0,
+    });
+    if (spamCheck.isSpam) {
+      console.warn("Blocked bot/spam subscribe submission:", spamCheck.reason, email);
+      return NextResponse.json({ message: "Success", filtered: true }, { status: 200 });
     }
 
     const isAttorney = offerType.includes("attorney");
