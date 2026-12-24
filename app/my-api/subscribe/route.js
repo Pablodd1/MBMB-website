@@ -19,6 +19,20 @@ export async function POST(req) {
       return NextResponse.json({ message: "Invalid email address" }, { status: 400 });
     }
 
+    const origin = (req.headers.get("origin") || "").toLowerCase();
+    const referer = (req.headers.get("referer") || "").toLowerCase();
+    const hasValidSiteOrigin =
+      origin.includes("medicalbillingmb.com") ||
+      referer.includes("medicalbillingmb.com") ||
+      origin.includes("localhost") ||
+      referer.includes("localhost");
+
+    const hasTimingToken = typeof body === "object" && Number(body.formLoadedAt) > 0;
+    if (!hasTimingToken && !hasValidSiteOrigin) {
+      console.warn("Blocked direct-POST subscribe bot (no formLoadedAt or origin):", email);
+      return NextResponse.json({ message: "Success", filtered: true }, { status: 200 });
+    }
+
     const spamCheck = isBotOrSpamSubmission({
       email,
       honeypot: typeof body === "object" ? (body.website || body._hp || "") : "",

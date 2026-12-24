@@ -1,18 +1,21 @@
 "use client";
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { trackMBMBEvent } from './MarketingAndAnalyticsScripts';
 
 export default function LeadMagnetPopup() {
   const [isOpen, setIsOpen] = useState(false);
   const [email, setEmail] = useState('');
+  const [website, setWebsite] = useState('');
   const [submitted, setSubmitted] = useState(false);
   const [loading, setLoading] = useState(false);
+  const loadedAtRef = useRef(0);
 
   useEffect(() => {
     const hasSeenPopup = localStorage.getItem('mbmb_lead_magnet_seen');
     if (!hasSeenPopup) {
       const timer = setTimeout(() => {
+        loadedAtRef.current = Date.now();
         setIsOpen(true);
       }, 25000); // Show after 25 seconds of engaged reading, not immediately
       return () => clearTimeout(timer);
@@ -31,6 +34,8 @@ export default function LeadMagnetPopup() {
           email,
           offerType: 'compliance-checklist',
           sourcePage: typeof window !== 'undefined' ? window.location.pathname : '/',
+          website,
+          formLoadedAt: loadedAtRef.current || Date.now(),
         }),
       });
       trackMBMBEvent('lead_magnet_submit', { offer_type: 'compliance-checklist' });
@@ -118,6 +123,16 @@ export default function LeadMagnetPopup() {
               </ul>
 
               <form onSubmit={handleSubmit}>
+                <input
+                  type="text"
+                  name="website"
+                  tabIndex={-1}
+                  autoComplete="off"
+                  aria-hidden="true"
+                  value={website}
+                  onChange={(e) => setWebsite(e.target.value)}
+                  className="hidden"
+                />
                 <input
                   type="email"
                   placeholder="Enter your practice email address"

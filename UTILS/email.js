@@ -249,7 +249,7 @@ export async function sendBrevoTransactional({
           : {}),
       };
 
-      const res = await fetch(RESEND_API_URL, {
+      let res = await fetch(RESEND_API_URL, {
         method: "POST",
         headers: {
           Accept: "application/json",
@@ -258,6 +258,19 @@ export async function sendBrevoTransactional({
         },
         body: JSON.stringify(resendPayload),
       });
+
+      if (res.status === 429) {
+        await new Promise((resolve) => setTimeout(resolve, 650));
+        res = await fetch(RESEND_API_URL, {
+          method: "POST",
+          headers: {
+            Accept: "application/json",
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${RESEND_API_KEY}`,
+          },
+          body: JSON.stringify(resendPayload),
+        });
+      }
 
       if (!res.ok) {
         const errorText = await res.text();

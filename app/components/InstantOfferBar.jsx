@@ -1,9 +1,11 @@
 'use client';
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 
 export default function InstantOfferBar({ audience = 'provider', sourcePage = '/' }) {
   const [email, setEmail] = useState('');
+  const [website, setWebsite] = useState('');
   const [status, setStatus] = useState('idle'); // 'idle' | 'sending' | 'sent' | 'error'
+  const loadedAtRef = useRef(Date.now());
 
   const isAttorney = audience === 'attorney';
 
@@ -20,6 +22,8 @@ export default function InstantOfferBar({ audience = 'provider', sourcePage = '/
           email: email.trim(),
           offerType: isAttorney ? 'attorney-sample-chronology' : 'provider-20-claim',
           sourcePage,
+          website,
+          formLoadedAt: loadedAtRef.current,
         }),
       });
       if (res.ok) {
@@ -64,6 +68,16 @@ export default function InstantOfferBar({ audience = 'provider', sourcePage = '/
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                name="website"
+                tabIndex={-1}
+                autoComplete="off"
+                aria-hidden="true"
+                value={website}
+                onChange={(e) => setWebsite(e.target.value)}
+                className="hidden"
+              />
               <label htmlFor={`instant-offer-${audience}`} className="sr-only">
                 Work Email
               </label>
