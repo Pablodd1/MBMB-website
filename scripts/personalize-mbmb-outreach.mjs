@@ -80,8 +80,8 @@ async function generateWithOllama(lead) {
   const org = lead.organization_name;
   const shortOrg = shortOrgName(org, 28);
   const exampleSubj = isAttorney
-    ? `re: ${shortOrg.toLowerCase()} chronology`
-    : `re: 20 denied claims (${shortOrg.toLowerCase()})`;
+    ? `${shortOrg.toLowerCase()} billing chronology`
+    : `20 denied claims check for ${shortOrg.toLowerCase()}`;
   const prompt = `You are Jasmel Acosta, Founder of Medical Billing Miami Beach (MBMB) at 401 69th St, Miami Beach, FL.
 Write a calm peer note to ${first} at "${shortOrg}" (${lead.specialty} in ${lead.city || "Miami"}, FL).
 Offer: ${
@@ -90,7 +90,7 @@ Offer: ${
       : "Free 48-hour 20-claim denial & Modifier 25/59 scrutiny benchmark directly inside their existing EHR ($0 setup)"
   }.
 Rules:
-- Lowercase, natural subject line with complete words (example: "${exampleSubj}"), NEVER cut a word in half, NEVER use "medical billing support", no exclamation marks.
+- Lowercase, natural subject line with complete words (example: "${exampleSubj}"), NEVER use "re:" or "fwd:" on a first cold email, NEVER cut a word in half, NEVER use "medical billing support", no exclamation marks, no em-dashes, no AI cliches.
 - One concise 16-22 word opening sentence addressed TO ${first} at ${shortOrg} explaining why MBMB in Miami Beach is reaching out (NOT saying "we are exploring a pilot project").
 - Return strictly valid JSON: {"subject":"...","opener":"..."}`;
 

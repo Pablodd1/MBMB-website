@@ -3,6 +3,9 @@ import path from 'node:path';
 import os from 'node:os';
 import dns from 'node:dns';
 
+console.error('BLOCKED: Brevo account is closed/banned. Use Resend (scripts/send-mbmb-outreach.mjs) only after owner approval.');
+process.exit(1);
+
 dns.setDefaultResultOrder('ipv4first');
 
 function loadEnvFile(filePath) {

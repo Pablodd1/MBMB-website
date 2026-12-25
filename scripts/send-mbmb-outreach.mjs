@@ -8,6 +8,12 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import {
+  PUBLIC_WEBMAIL_DOMAINS,
+  checkHoldLock,
+  humanDelayMs,
+  inspectOutboundEmail,
+} from "./lib/deliverability-guard.mjs";
 
 function loadEnvFile(filePath) {
   if (!fs.existsSync(filePath)) return;
@@ -76,12 +82,16 @@ async function main() {
     return;
   }
 
+  const hold = checkHoldLock(ROOT);
+  if (hold.held) {
+    throw new Error(`OUTREACH_HOLD active (${hold.file}): refusing MBMB send until owner approves.`);
+  }
   const RESEND_API_KEY = process.env.RESEND_API_KEY;
   if (!RESEND_API_KEY) {
     throw new Error("RESEND_API_KEY is required in .env.local for --send");
   }
 
-  // Deliverability circuit breaker: inspect recent account bounces/complaints before sending
+  // Deliverability circuit breaker: inspect recent account bounces/complaints before sending (tight 3% cap)
   const recentRes = await fetch("https://api.resend.com/emails?limit=100", {
     headers: { Authorization: `Bearer ${RESEND_API_KEY}` },
   });
@@ -101,18 +111,38 @@ async function main() {
       }
     }
     const bounceRate = rows.length ? (bounces / rows.length) * 100 : 0;
-    if (complaints > 0 || bounceRate >= 5.0) {
+    if (complaints > 0 || bounceRate >= 3.0) {
       throw new Error(
         `CIRCUIT BREAKER TRIGGERED: Account bounce rate ${bounceRate.toFixed(1)}% or complaints=${complaints}. Refusing outbound send to protect Resend reputation.`,
       );
     }
   }
 
+  const sentDomains = new Set();
   for (const q of queue) {
-    if (suppressed.has(q.email.toLowerCase())) {
-      console.log(`  SKIP (suppressed bounce) -> ${q.email}`);
+    const emLow = String(q.email || "").toLowerCase().trim();
+    if (suppressed.has(emLow)) {
+      console.log(`  SKIP (suppressed bounce) -> ${emLow}`);
       continue;
     }
+    const dom = emLow.split("@")[1] || "";
+    if (dom && !PUBLIC_WEBMAIL_DOMAINS.has(dom) && sentDomains.has(dom)) {
+      console.log(`  SKIP (same-wave domain cooldown) -> ${emLow}`);
+      continue;
+    }
+    const gate = inspectOutboundEmail({
+      toEmail: emLow,
+      subject: q.subject,
+      textBody: q.body_text,
+      isColdStep1: true,
+      hasReplyThread: false,
+      forbiddenBrandStrings: ["ai dynamic pro", "hotelrateintel.com", "305business.llc"],
+    });
+    if (!gate.ok) {
+      console.log(`  SKIP (deliverability_guard: ${gate.issues.join("; ")}) -> ${emLow}`);
+      continue;
+    }
+    const unsubMail = "mailto:Jasmel@medicalbillingmb.com?subject=Unsubscribe";
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: {
@@ -121,25 +151,30 @@ async function main() {
       },
       body: JSON.stringify({
         from: "Jasmel Acosta <Jasmel@medicalbillingmb.com>",
-        to: [q.email],
+        to: [emLow],
         reply_to: "Jasmel@medicalbillingmb.com",
         subject: q.subject,
         text: q.body_text,
+        headers: {
+          "List-Unsubscribe": `<${unsubMail}>`,
+          "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+        },
       }),
     });
     const out = await res.json().catch(() => ({}));
     if (res.ok) {
-      sentMap[q.email.toLowerCase()] = {
+      sentMap[emLow] = {
         id: out.id,
         sentAt: new Date().toISOString(),
         subject: q.subject,
       };
+      if (dom && !PUBLIC_WEBMAIL_DOMAINS.has(dom)) sentDomains.add(dom);
       fs.writeFileSync(SENT_LOG, JSON.stringify(sentMap, null, 2), "utf8");
-      console.log(`  SENT -> ${q.email} (${out.id})`);
+      console.log(`  SENT -> ${emLow} (${out.id})`);
     } else {
-      console.warn(`  FAIL -> ${q.email}:`, JSON.stringify(out));
+      console.warn(`  FAIL -> ${emLow}:`, JSON.stringify(out));
     }
-    await new Promise((r) => setTimeout(r, 2000));
+    await new Promise((r) => setTimeout(r, humanDelayMs(28, 62)));
   }
 }
 
