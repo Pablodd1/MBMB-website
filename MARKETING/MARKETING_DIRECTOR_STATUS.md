@@ -26,3 +26,23 @@
 2. **Confirm Resend Domain Verification (`https://resend.com/domains`):** Verify `medicalbillingmb.com` shows green **Verified** status.
 3. **Vercel Git Production Branch (`https://vercel.com/pablos-projects-0f79dff2/mbmb-website-repo/settings/git`):** Ensure Production Branch is set to `master`.
 4. **Social Automation Keys (`.env.local`):** Add `BUFFER_API_KEY` (and/or `CONTENT360_API_KEY`) locally to run `node scripts/buffer-marketing.mjs --distinct-5` or `node scripts/content360-marketing.mjs --distinct-5`.
+
+
+---
+
+## 4. Coordinated Portfolio Sync (`2026-12-26T20:59Z`) — Do Not Duplicate Work
+
+> **Single Source of Truth for Agents / Chats / Codex / MUSE:** Read this before running any harvest or outbound wave.
+
+- **Resend Health (Live Dec 26, Account 1):** `medicalbillingmb.com` = **`0.0%` bounce** (`27/30` delivered, `0` bounced, `3` canceled, `0` complaints). Site `https://medicalbillingmb.com/` `200 OK`; SPF/DKIM/DMARC verified.
+- **Scripts Added / Updated (Committed, `MARKETING/leads/` stays gitignored):**
+  - `scripts/send-mbmb-outreach.mjs` — updated with **per-domain `3.0%` bounce breaker + account-wide complaint halt**, **cross-brand AIDP overlap protection** (skips emails in AIDP's sent/sequence/suppressed lists), and `deliverability-guard.mjs`.
+  - `scripts/harvest-mbmb-fresh.mjs` — fresh South Florida medical + PI/med-mal harvester with **domain-level cross-brand dedupe against AIDP**, chain/hospital exclusion, non-PI law filter (`criminal`, `appeals`, etc.), live MX check, and clean human plain-text emails (**zero `re:` prefixes**).
+- **Current Clean Queue (Local, Zero Live Sends Yet):**
+  - **`24` spotless MBMB-only leads** (`5` PI/injury attorneys + `19` medical providers; `22/24` with phone; `0` AIDP domain collisions; `0` `re:` subjects).
+  - Caught and dropped `5` collisions/non-PI firms (`municipalclaims.us`, `cdmgastro.com`, `stems-health.com`, `Criminal Defense Clinics`, `Solomon Appeals`).
+- **Scheduled Tasks:** `\MBMB_Brevo_Daily_Drip_300` remains **`Disabled`** (Brevo is permanently closed/banned). Daily monitoring covered by `\Portfolio_4Brand_Monitor` (`8:00 AM ET`).
+- **Cross-Brand Lanes:** Do **not** email local cars/computers/trades/real estate/SMB owners (**AI Dynamics**, Wave 1 Mon Dec 28) or hotels (**HotelRateIntel**, Wave `Ready` Dec 27 `8:30 AM`).
+- **Pending for MBMB:**
+  1. Owner approval to send the `24` clean MBMB-only leads (manual `node scripts/send-mbmb-outreach.mjs --send --limit 10` on Mon/Tue morning ET).
+  2. MongoDB Atlas env vars (`MONGODB_URI`, `SEK`, `0.0.0.0/0`) in Vercel (if not yet added) + Buffer/Content360 keys locally for `--distinct-5`.

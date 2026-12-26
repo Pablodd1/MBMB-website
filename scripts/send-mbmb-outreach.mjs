@@ -65,12 +65,33 @@ async function main() {
     ? JSON.parse(fs.readFileSync(SENT_LOG, "utf8"))
     : {};
 
+  // Cross-brand protection: never double-email contacts AI Dynamics already emailed or suppressed
+  const aidpBlocked = new Set();
+  const aidpLeadsDir = path.resolve(ROOT, "..", "ai-dynamics-v2-gitrepo", "data", "leads");
+  for (const [fn, mode] of [
+    ["resend-sent-log.json", "sent"],
+    ["resend-sequence-state.json", "contacts"],
+    ["bounced-suppressed.json", "emails"],
+  ]) {
+    const p = path.join(aidpLeadsDir, fn);
+    if (!fs.existsSync(p)) continue;
+    try {
+      const obj = JSON.parse(fs.readFileSync(p, "utf8"));
+      if (mode === "sent") for (const x of obj.sent || []) if (x.email) aidpBlocked.add(String(x.email).toLowerCase().trim());
+      if (mode === "contacts") for (const k of Object.keys(obj.contacts || {})) aidpBlocked.add(k.toLowerCase().trim());
+      if (mode === "emails") for (const e of obj.emails || []) if (e) aidpBlocked.add(String(e).toLowerCase().trim());
+    } catch {}
+  }
+
   const queue = (data.outreach || [])
-    .filter((item) => item.email && !sentMap[item.email.toLowerCase()])
+    .filter((item) => {
+      const em = String(item.email || "").toLowerCase().trim();
+      return em && !sentMap[em] && !aidpBlocked.has(em);
+    })
     .slice(0, limit);
 
   console.log(
-    `Mode: ${doSend ? "LIVE SEND (Resend)" : "DRY-RUN"} | Candidates queued: ${queue.length} (Already sent: ${Object.keys(sentMap).length})`,
+    `Mode: ${doSend ? "LIVE SEND (Resend)" : "DRY-RUN"} | Candidates queued: ${queue.length} (Already sent: ${Object.keys(sentMap).length}, Cross-brand/suppressed skipped: ${aidpBlocked.size} tracked)`,
   );
 
   if (!doSend) {
@@ -91,7 +112,7 @@ async function main() {
     throw new Error("RESEND_API_KEY is required in .env.local for --send");
   }
 
-  // Deliverability circuit breaker: inspect recent account bounces/complaints before sending (tight 3% cap)
+  // Deliverability circuit breaker: per-domain 3% bounce + account-wide 1-complaint halt
   const recentRes = await fetch("https://api.resend.com/emails?limit=100", {
     headers: { Authorization: `Bearer ${RESEND_API_KEY}` },
   });
@@ -99,21 +120,32 @@ async function main() {
   if (recentRes.ok) {
     const recentJson = await recentRes.json();
     const rows = recentJson.data || [];
-    let bounces = 0;
+    let domTotal = 0;
+    let domBounces = 0;
+    let acctBounces = 0;
     let complaints = 0;
     for (const r of rows) {
+      const isMbmb = String(r.from || "").toLowerCase().includes("medicalbillingmb.com");
+      if (isMbmb) domTotal += 1;
       if (r.last_event === "bounced") {
-        bounces += 1;
+        acctBounces += 1;
+        if (isMbmb) domBounces += 1;
         for (const e of r.to || []) suppressed.add(String(e).toLowerCase());
       } else if (r.last_event === "complained") {
         complaints += 1;
         for (const e of r.to || []) suppressed.add(String(e).toLowerCase());
       }
     }
-    const bounceRate = rows.length ? (bounces / rows.length) * 100 : 0;
-    if (complaints > 0 || bounceRate >= 3.0) {
+    const domBounceRate = domTotal ? (domBounces / domTotal) * 100 : 0;
+    const acctBounceRate = rows.length ? (acctBounces / rows.length) * 100 : 0;
+    if (complaints > 0 || domBounceRate >= 3.0) {
       throw new Error(
-        `CIRCUIT BREAKER TRIGGERED: Account bounce rate ${bounceRate.toFixed(1)}% or complaints=${complaints}. Refusing outbound send to protect Resend reputation.`,
+        `CIRCUIT BREAKER TRIGGERED: medicalbillingmb.com bounce rate ${domBounceRate.toFixed(1)}% (account-wide=${acctBounceRate.toFixed(1)}%, complaints=${complaints}). Refusing outbound send.`,
+      );
+    }
+    if (acctBounceRate >= 3.0) {
+      console.warn(
+        `WARNING: Account-wide rolling bounce rate is ${acctBounceRate.toFixed(1)}% (other domains), while medicalbillingmb.com is healthy at ${domBounceRate.toFixed(1)}% (${domBounces}/${domTotal}).`,
       );
     }
   }
