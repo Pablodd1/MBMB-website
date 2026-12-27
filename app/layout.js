@@ -474,32 +474,32 @@ export default function RootLayout({ children }) {
             </div>
 
             {/* Subtle Cross-Brand Venture Network */}
-            <div className="border-t border-white/10 pt-6 pb-4 flex flex-wrap items-center justify-center sm:justify-between gap-3 text-xs text-slate-400">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span className="text-slate-300 font-semibold">AI Engineering &amp; Sister Platforms:</span>
-                <a
-                  href="https://www.aidynamic.pro/?utm_source=mbmb&utm_medium=footer"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-[#00A8E8] hover:text-white transition-colors"
-                >
-                  AI Dynamic Pro (Custom AI &amp; 24/7 Voice Agents)
-                </a>
+            <div className="border-t border-white/10 pt-6 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-400">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                <span className="text-slate-300 font-semibold">Ecosystem Network:</span>
+                <a href="https://www.aidynamic.pro/?utm_source=mbmb&utm_medium=footer" target="_blank" rel="noopener noreferrer" className="text-[#00A8E8] hover:text-white transition-colors">AI Dynamics</a>
                 <span>·</span>
-                <a
-                  href="https://hotelrateintel.com/?utm_source=mbmb&utm_medium=footer"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="hover:text-white transition-colors"
-                >
-                  HotelRateIntel (Hospitality Rate Parity AI)
-                </a>
+                <a href="https://hotelrateintel.com/?utm_source=mbmb&utm_medium=footer" target="_blank" rel="noopener noreferrer" className="hover:text-white transition-colors">HotelRateIntel</a>
+                <span>·</span>
+                <a href="https://305business.llc/?utm_source=mbmb&utm_medium=footer" target="_blank" rel="noopener noreferrer" className="hover:text-white transition-colors">305 Business</a>
+                <span>·</span>
+                <a href="https://www.cedexx.net/?utm_source=mbmb&utm_medium=footer" target="_blank" rel="noopener noreferrer" className="hover:text-white transition-colors">CEDEXX</a>
+                <span>·</span>
+                <a href="https://buildingapp.us/?utm_source=mbmb&utm_medium=footer" target="_blank" rel="noopener noreferrer" className="hover:text-white transition-colors">Building Innovation AI</a>
+                <span>·</span>
+                <a href="https://www.innovativemedicalwellness.com/?utm_source=mbmb&utm_medium=footer" target="_blank" rel="noopener noreferrer" className="hover:text-white transition-colors">Innovative Medical Wellness</a>
+                <span>·</span>
+                <a href="https://jasmiamimethod.fit/?utm_source=mbmb&utm_medium=footer" target="_blank" rel="noopener noreferrer" className="hover:text-white transition-colors">JAS Miami Method</a>
+                <span>·</span>
+                <a href="https://pocketscribe.online/?utm_source=mbmb&utm_medium=footer" target="_blank" rel="noopener noreferrer" className="hover:text-white transition-colors">PocketScribe</a>
+                <span>·</span>
+                <a href="https://aimedicalscriber.com/?utm_source=mbmb&utm_medium=footer" target="_blank" rel="noopener noreferrer" className="hover:text-white transition-colors">AI Medical Scriber</a>
               </div>
               <a
                 href={BUSINESS_FACTS.googleReviews.reviewUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-amber-300 hover:text-white font-semibold transition-colors"
+                className="text-amber-300 hover:text-white font-semibold transition-colors whitespace-nowrap"
               >
                 ★ Share a 30-Second Google Review →
               </a>
