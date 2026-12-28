@@ -442,6 +442,12 @@ export async function scheduleDay3FollowUpEmail({
     return { sent: false, paused: true };
   }
   if (!email) return { sent: false };
+  // Guard: do not auto-schedule Day-3 follow-ups for free consumer webmail with no organization name (reduces bot-spray risk)
+  const dom = String(email).toLowerCase().split("@")[1] || "";
+  const isFreeWebmail = /^(gmail|yahoo|hotmail|outlook|aol|icloud|live|msn|gmx|mail|proton)\./i.test(dom);
+  if (isFreeWebmail && !String(orgName || "").trim()) {
+    return { sent: false, skipped: "unverified_free_webmail_no_org" };
+  }
   const firstName =
     String(fullName || "")
       .trim()
@@ -452,14 +458,14 @@ export async function scheduleDay3FollowUpEmail({
     isAttorney ? "attorney" : "provider"
   }&email=${encodeURIComponent(email)}`;
 
-  // YC Rule 15: Casual, lowercase subject line like a colleague wrote it
+  // Calm lowercase subject without fake "re:" prefix
   const subject = isAttorney
     ? orgName
-      ? `re: ${orgName.toLowerCase()} medical bill chronology`
-      : "re: sample medical bill chronology"
+      ? `${orgName.toLowerCase()} medical bill chronology`
+      : "sample medical bill chronology"
     : orgName
-      ? `re: 20 denied claims (${orgName.toLowerCase()})`
-      : "re: 20 denied claims?";
+      ? `20 denied claims check (${orgName.toLowerCase()})`
+      : "quick note on your 20-claim audit";
 
   // YC Rules 1, 2, 6, 16, 18: 2-3 plain sentences, zero chrome, standalone ask right before sign-off
   const htmlContent = isAttorney
