@@ -34,7 +34,7 @@ export async function POST(req) {
       formLoadedAt: query.formLoadedAt || 0,
     });
     if (spamCheck.isSpam) {
-      console.warn("Blocked bot/spam contact submission:", spamCheck.reason, query.email, query.fullName);
+      console.warn("Blocked bot/spam contact submission:", spamCheck.reason);
       return NextResponse.json({ message: "Success", filtered: true }, { status: 200 });
     }
 

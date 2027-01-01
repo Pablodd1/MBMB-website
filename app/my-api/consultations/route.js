@@ -34,7 +34,7 @@ export async function POST(req) {
       formLoadedAt: query.formLoadedAt || 0,
     });
     if (spamCheck.isSpam) {
-      console.warn("Blocked bot/spam consultation submission:", spamCheck.reason, query.email, query.fullName);
+      console.warn("Blocked bot/spam consultation submission:", spamCheck.reason);
       return NextResponse.json({ message: "Success", filtered: true }, { status: 200 });
     }
 
@@ -74,7 +74,6 @@ export async function POST(req) {
     const confirmation = buildProspectConfirmationEmail({
       fullName: query.fullName,
       orgName,
-      email: query.email,
       inquiryType: isAttorneyPilot ? "attorney-pilot" : "provider-consultation",
     });
 

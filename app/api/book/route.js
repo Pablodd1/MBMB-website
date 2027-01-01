@@ -44,7 +44,7 @@ function parseSlotToCalendarDates(selectedSlot) {
 function buildCalendarAssets(booking, rawSlot) {
   const { startLocal, endLocal } = parseSlotToCalendarDates(rawSlot);
   const title = `${booking.meeting_type} — Medical Billing Miami Beach`;
-  const details = `MBMB Consultation with Jasmel Acosta\\nPractice/Firm: ${booking.practice || 'N/A'}\\nFocus: ${booking.specialty || 'Billing Review'}\\nDirect Phone: (786) 643-2099\\nNote: Do not share PHI before BAA execution.`;
+  const details = `MBMB Consultation with Jasmel Acosta\\nPractice/Firm: ${booking.practice || 'N/A'}\\nFocus: ${booking.specialty || 'Billing Review'}\\nDirect Phone: (786) 643-2099\\nNote: Please do not include patient names or protected health information (PHI).`;
 
   const gcalParams = new URLSearchParams({
     action: 'TEMPLATE',
@@ -101,7 +101,7 @@ export async function POST(req) {
       formLoadedAt: body.formLoadedAt || 0,
     });
     if (spamCheck.isSpam) {
-      console.warn("Blocked bot/spam booking submission:", spamCheck.reason, email, name);
+      console.warn("Blocked bot/spam booking submission:", spamCheck.reason);
       return NextResponse.json({ success: true, filtered: true, message: "Booking confirmed" }, { status: 200 });
     }
 
@@ -156,7 +156,7 @@ export async function POST(req) {
           </a>
         </div>
         <p style="font-size: 14px; color: #334155;">
-          <strong>No prep needed.</strong> If you want us to look at specific denied claims (CO-16, CO-50, CO-97), underpayments, or a Personal Injury billing file on the call, reply to this email and let me know which payer or EHR you're dealing with (please hold PHI until we execute our BAA/NDA).
+          <strong>No prep needed.</strong> If you want to discuss general billing workflow questions, payer challenges, or EHR setup on the call, feel free to reply — please do not send patient names or protected health information (PHI) over email.
         </p>
         <p style="font-size: 14px; color: #0f172a; margin-top: 24px;">
           Talk soon,<br/>
@@ -216,5 +216,5 @@ export async function POST(req) {
 }
 
 export async function GET() {
-  return NextResponse.json({ bookings });
+  return NextResponse.json({ ok: true, count: bookings.length });
 }

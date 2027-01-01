@@ -7,6 +7,7 @@
  */
 
 import connect from "./connect";
+import { buildHttpsOptOutUrl } from "./optout";
 
 const RESEND_API_URL = "https://api.resend.com/emails";
 const BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
@@ -210,10 +211,20 @@ export async function sendBrevoTransactional({
       const isFollowUp =
         Array.isArray(tags) &&
         tags.some((t) => /nurture|followup|casestudy/i.test(String(t)));
+      const hasExplicitUnsub =
+        headers &&
+        typeof headers === "object" &&
+        Object.keys(headers).some((k) => k.toLowerCase() === "list-unsubscribe");
+      const defaultHttpsUnsub =
+        isFollowUp && !hasExplicitUnsub && toList.length === 1
+          ? buildHttpsOptOutUrl(toList[0])
+          : null;
       const mergedHeaders = {
-        ...(isFollowUp
+        ...(isFollowUp && !hasExplicitUnsub
           ? {
-              "List-Unsubscribe": `<mailto:jasmel@medicalbillingmb.com?subject=Unsubscribe>`,
+              "List-Unsubscribe": defaultHttpsUnsub
+                ? `<${defaultHttpsUnsub}>`
+                : `<mailto:jasmel@medicalbillingmb.com?subject=Unsubscribe>`,
               "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
             }
           : {}),
@@ -382,10 +393,8 @@ export async function syncBrevoContact({
 
 export function buildFiveOptionConnectHubHtml({
   audience = "provider",
-  email = "",
 } = {}) {
   const safeAudience = audience === "attorney" ? "attorney" : "provider";
-  const emailParam = email ? `&amp;email=${encodeURIComponent(email)}` : "";
   return `
     <div style="margin:18px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:16px 14px 18px;text-align:center;">
       <div style="font-size:11px;font-weight:700;color:#475569;text-transform:uppercase;letter-spacing:0.6px;margin-bottom:12px;">
@@ -395,7 +404,7 @@ export function buildFiveOptionConnectHubHtml({
       <!-- ROW 1: Phone Call Pair -->
       <div style="font-size:0;line-height:0;">
         <div style="display:inline-block;vertical-align:top;width:220px;max-width:100%;margin:4px;box-sizing:border-box;">
-          <a href="https://medicalbillingmb.com/call-me?mode=call&amp;audience=${safeAudience}${emailParam}" style="display:block;background-color:#0066CC;border:1.5px solid #0066CC;border-radius:10px;padding:11px 12px;text-decoration:none;text-align:center;box-sizing:border-box;">
+          <a href="https://medicalbillingmb.com/call-me?mode=call&amp;audience=${safeAudience}" style="display:block;background-color:#0066CC;border:1.5px solid #0066CC;border-radius:10px;padding:11px 12px;text-decoration:none;text-align:center;box-sizing:border-box;">
             <span style="display:block;font-size:14px;font-weight:800;color:#ffffff;line-height:1.25;">&#128222; You Call Me &rarr;</span>
             <span style="display:block;font-size:11px;font-weight:500;color:#dbeafe;line-height:1.3;margin-top:3px;">Drop your name &amp; number</span>
           </a>
@@ -411,13 +420,13 @@ export function buildFiveOptionConnectHubHtml({
       <!-- ROW 2: SMS / Text Pair -->
       <div style="font-size:0;line-height:0;">
         <div style="display:inline-block;vertical-align:top;width:220px;max-width:100%;margin:4px;box-sizing:border-box;">
-          <a href="https://medicalbillingmb.com/call-me?mode=text&amp;audience=${safeAudience}${emailParam}" style="display:block;background-color:#ffffff;border:1.5px solid #0066CC;border-radius:10px;padding:10px 12px;text-decoration:none;text-align:center;box-sizing:border-box;">
+          <a href="https://medicalbillingmb.com/call-me?mode=text&amp;audience=${safeAudience}" style="display:block;background-color:#ffffff;border:1.5px solid #0066CC;border-radius:10px;padding:10px 12px;text-decoration:none;text-align:center;box-sizing:border-box;">
             <span style="display:block;font-size:14px;font-weight:800;color:#0066CC;line-height:1.25;">&#128172; You Text Me &rarr;</span>
             <span style="display:block;font-size:11px;font-weight:500;color:#475569;line-height:1.3;margin-top:3px;">Leave your cell for a quick text</span>
           </a>
         </div>
         <div style="display:inline-block;vertical-align:top;width:220px;max-width:100%;margin:4px;box-sizing:border-box;">
-          <a href="https://medicalbillingmb.com/call-me?mode=open-sms&amp;audience=${safeAudience}${emailParam}" style="display:block;background-color:#ffffff;border:1.5px solid #0f172a;border-radius:10px;padding:10px 12px;text-decoration:none;text-align:center;box-sizing:border-box;">
+          <a href="https://medicalbillingmb.com/call-me?mode=open-sms&amp;audience=${safeAudience}" style="display:block;background-color:#ffffff;border:1.5px solid #0f172a;border-radius:10px;padding:10px 12px;text-decoration:none;text-align:center;box-sizing:border-box;">
             <span style="display:block;font-size:14px;font-weight:800;color:#0f172a;line-height:1.25;">&#9993;&#65039; I’ll Text You</span>
             <span style="display:block;font-size:11px;font-weight:500;color:#475569;line-height:1.3;margin-top:3px;">Text (786) 643-2099 right now</span>
           </a>
@@ -426,7 +435,7 @@ export function buildFiveOptionConnectHubHtml({
 
       <!-- ROW 3: 5th Option — Slim Full-Span Virtual Consultation Bar -->
       <div style="display:inline-block;width:448px;max-width:100%;margin:6px auto 0;box-sizing:border-box;">
-        <a href="https://medicalbillingmb.com/call-me?mode=virtual&amp;audience=${safeAudience}${emailParam}" style="display:block;background-color:#eff6ff;border:1px solid #93c5fd;border-radius:10px;padding:10px 14px;text-decoration:none;text-align:center;box-sizing:border-box;">
+        <a href="https://medicalbillingmb.com/call-me?mode=virtual&amp;audience=${safeAudience}" style="display:block;background-color:#eff6ff;border:1px solid #93c5fd;border-radius:10px;padding:10px 14px;text-decoration:none;text-align:center;box-sizing:border-box;">
           <span style="display:block;font-size:13px;font-weight:800;color:#0369a1;line-height:1.3;">&#128467;&#65039; Make an Appointment — Free 15-Min Virtual Consultation &rarr;</span>
           <span style="display:block;font-size:11px;font-weight:500;color:#475569;line-height:1.3;margin-top:2px;">Pick a day &amp; time on your calendar · Video or Phone</span>
         </a>
@@ -459,35 +468,40 @@ export async function scheduleDay3FollowUpEmail({
   const scheduledAt = new Date(Date.now() + 70 * 60 * 60 * 1000).toISOString();
   const connectUrl = `https://medicalbillingmb.com/call-me?audience=${
     isAttorney ? "attorney" : "provider"
-  }&email=${encodeURIComponent(email)}`;
+  }`;
+  const optOutUrl = buildHttpsOptOutUrl(email);
+  const htmlOptOut = optOutUrl
+    ? `<a href="${optOutUrl}" style="color:#555555;">Unsubscribe</a> or reply STOP`
+    : "Reply STOP to opt out";
+  const textOptOut = optOutUrl
+    ? `Unsubscribe: ${optOutUrl} (or reply STOP)`
+    : "Reply STOP to opt out";
 
-  // Calm lowercase subject without fake "re:" prefix
   const subject = isAttorney
     ? orgName
-      ? `${orgName.toLowerCase()} medical bill chronology`
-      : "sample medical bill chronology"
+      ? `${orgName.toLowerCase()} medical billing review`
+      : "following up on your billing inquiry"
     : orgName
-      ? `20 denied claims check (${orgName.toLowerCase()})`
-      : "quick note on your 20-claim audit";
+      ? `following up on billing review (${orgName.toLowerCase()})`
+      : "following up on your billing inquiry";
 
-  // YC Rules 1, 2, 6, 16, 18: 2-3 plain sentences, zero chrome, standalone ask right before sign-off
   const htmlContent = isAttorney
     ? `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.58;color:#222222;max-width:580px;">
         <p style="margin:0 0 14px;">${greeting}</p>
-        <p style="margin:0 0 14px;">Floating this back up in case your team has a Personal Injury demand or mediation packet coming up—we sign your NDA/BAA first and turn messy UB-04s, CMS-1500s, and EOBs into an editable Excel + Bates-linked PDF chronology in 72 hours.</p>
-        <p style="margin:0 0 16px;">Want to reply with an approximate page count so I can send over our encrypted upload link?</p>
-        <p style="margin:0;">– Jasmel<br/><span style="color:#555555;font-size:13px;">Jasmel Acosta · Medical Billing Miami Beach<br/>401 69th St, Miami Beach, FL 33141 · (786) 643-2099 · <a href="${connectUrl}" style="color:#1155cc;">call, text, or grab 15m</a> · Reply STOP to opt out</span></p>
+        <p style="margin:0 0 14px;">Following up on your recent inquiry about medical billing chronology and EOB reconciliation support for legal teams.</p>
+        <p style="margin:0 0 16px;">If you would like to discuss scope, workflow, or a sample review, feel free to reply here or use the contact link below. Please do not include patient names or protected health information (PHI) in email.</p>
+        <p style="margin:0;">– Jasmel<br/><span style="color:#555555;font-size:13px;">Jasmel Acosta · Medical Billing Miami Beach<br/>401 69th St, Miami Beach, FL 33141 · (786) 643-2099 · <a href="${connectUrl}" style="color:#1155cc;">contact options</a> · ${htmlOptOut}</span></p>
       </div>`
     : `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.58;color:#222222;max-width:580px;">
         <p style="margin:0 0 14px;">${greeting}</p>
-        <p style="margin:0 0 14px;">Floating this back up in case it got buried between patients—we sign your HIPAA BAA first and audit 20 recent CO-16, CO-50, or Modifier 25/59 rejections inside your current EHR to estimate your recoverable dollars in 48 hours, free.</p>
-        <p style="margin:0 0 16px;">Want to reply with which EHR you use so we can run the 20-claim test?</p>
-        <p style="margin:0;">– Jasmel<br/><span style="color:#555555;font-size:13px;">Jasmel Acosta · Medical Billing Miami Beach<br/>401 69th St, Miami Beach, FL 33141 · (786) 643-2099 · <a href="${connectUrl}" style="color:#1155cc;">call, text, or grab 15m</a> · Reply STOP to opt out</span></p>
+        <p style="margin:0 0 14px;">Following up on your recent medical billing inquiry. We work with South Florida practices to review claim denials, coding workflows, and payer follow-up inside their existing EHR.</p>
+        <p style="margin:0 0 16px;">If you would like to talk through your current billing setup or schedule a brief call, reply here or pick a time below. Please do not include patient names or protected health information (PHI) in email.</p>
+        <p style="margin:0;">– Jasmel<br/><span style="color:#555555;font-size:13px;">Jasmel Acosta · Medical Billing Miami Beach<br/>401 69th St, Miami Beach, FL 33141 · (786) 643-2099 · <a href="${connectUrl}" style="color:#1155cc;">contact options</a> · ${htmlOptOut}</span></p>
       </div>`;
 
   const textContent = isAttorney
-    ? `${greeting}\n\nFloating this back up in case your team has a Personal Injury demand or mediation packet coming up—we sign your NDA/BAA first and turn messy UB-04s, CMS-1500s, and EOBs into an editable Excel + Bates-linked PDF chronology in 72 hours.\n\nWant to reply with an approximate page count so I can send over our encrypted upload link?\n\n– Jasmel\nJasmel Acosta · Medical Billing Miami Beach · 401 69th St, Miami Beach, FL 33141\n(786) 643-2099 · ${connectUrl} · Reply STOP to opt out`
-    : `${greeting}\n\nFloating this back up in case it got buried between patients—we sign your HIPAA BAA first and audit 20 recent CO-16, CO-50, or Modifier 25/59 rejections inside your current EHR to estimate your recoverable dollars in 48 hours, free.\n\nWant to reply with which EHR you use so we can run the 20-claim test?\n\n– Jasmel\nJasmel Acosta · Medical Billing Miami Beach · 401 69th St, Miami Beach, FL 33141\n(786) 643-2099 · ${connectUrl} · Reply STOP to opt out`;
+    ? `${greeting}\n\nFollowing up on your recent inquiry about medical billing chronology and EOB reconciliation support for legal teams.\n\nIf you would like to discuss scope, workflow, or a sample review, feel free to reply here or use the contact link below. Please do not include patient names or protected health information (PHI) in email.\n\n– Jasmel\nJasmel Acosta · Medical Billing Miami Beach · 401 69th St, Miami Beach, FL 33141\n(786) 643-2099 · ${connectUrl}\n${textOptOut}`
+    : `${greeting}\n\nFollowing up on your recent medical billing inquiry. We work with South Florida practices to review claim denials, coding workflows, and payer follow-up inside their existing EHR.\n\nIf you would like to talk through your current billing setup or schedule a brief call, reply here or pick a time below. Please do not include patient names or protected health information (PHI) in email.\n\n– Jasmel\nJasmel Acosta · Medical Billing Miami Beach · 401 69th St, Miami Beach, FL 33141\n(786) 643-2099 · ${connectUrl}\n${textOptOut}`;
 
   return sendBrevoTransactional({
     to: [{ email, ...(fullName ? { name: fullName } : {}) }],
@@ -496,6 +510,14 @@ export async function scheduleDay3FollowUpEmail({
     textContent,
     scheduledAt,
     tags: ["mbmb-day3-followup"],
+    ...(optOutUrl
+      ? {
+          headers: {
+            "List-Unsubscribe": `<${optOutUrl}>`,
+            "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+          },
+        }
+      : {}),
     replyTo: { email: "Jasmel@medicalbillingmb.com", name: "Jasmel Acosta" },
   });
 }
@@ -503,9 +525,9 @@ export async function scheduleDay3FollowUpEmail({
 export function buildDay7CaseStudyEmail({
   fullName = "",
   orgName = "",
-  email = "",
   isAttorney = false,
-}) {
+  optOutUrl = "",
+} = {}) {
   const firstName =
     String(fullName || "")
       .trim()
@@ -513,54 +535,60 @@ export function buildDay7CaseStudyEmail({
   const greeting = firstName ? `Hi ${firstName},` : "Hi there,";
   const connectUrl = `https://medicalbillingmb.com/call-me?audience=${
     isAttorney ? "attorney" : "provider"
-  }${email ? `&email=${encodeURIComponent(email)}` : ""}`;
+  }`;
+  const htmlOptOut = optOutUrl
+    ? `<a href="${optOutUrl}" style="color:#555555;">Unsubscribe</a> or reply STOP`
+    : "Reply STOP to opt out";
+  const textOptOut = optOutUrl
+    ? `Unsubscribe: ${optOutUrl} (or reply STOP)`
+    : "Reply STOP to opt out";
 
   if (isAttorney) {
     return {
-      subject: "duplicate cpt 72148 charges",
+      subject: orgName
+        ? `checking in on billing chronology support (${orgName.toLowerCase()})`
+        : "checking in on medical billing chronology support",
       htmlContent: `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.58;color:#222222;max-width:580px;">
         <p style="margin:0 0 14px;">${greeting}</p>
-        <p style="margin:0 0 14px;">Last quick note—on a recent South Florida PI file, an imaging center billed a global lumbar MRI (CPT 72148, $1,850) twice without a -26/-TC split, and catching it before mediation kept opposing counsel from poking holes in the demand.</p>
-        <p style="margin:0 0 16px;">Open to trying us on 1 messy medical bill packet next time one lands on your desk?</p>
-        <p style="margin:0;">– Jasmel<br/><span style="color:#555555;font-size:13px;">Jasmel Acosta · Medical Billing Miami Beach<br/>401 69th St, Miami Beach, FL 33141 · (786) 643-2099 · <a href="${connectUrl}" style="color:#1155cc;">call, text, or grab 15m</a> · Reply STOP to opt out</span></p>
+        <p style="margin:0 0 14px;">One final check-in regarding your inquiry with Medical Billing Miami Beach. If your firm needs help organizing UB-04s, CMS-1500s, and EOBs into a clean billing summary, we are happy to discuss how we can support a sample matter.</p>
+        <p style="margin:0 0 16px;">Reply anytime if you would like to connect, and please avoid sending patient names or protected health information (PHI) over email.</p>
+        <p style="margin:0;">– Jasmel<br/><span style="color:#555555;font-size:13px;">Jasmel Acosta · Medical Billing Miami Beach<br/>401 69th St, Miami Beach, FL 33141 · (786) 643-2099 · <a href="${connectUrl}" style="color:#1155cc;">contact options</a> · ${htmlOptOut}</span></p>
       </div>`,
-      textContent: `${greeting}\n\nLast quick note—on a recent South Florida PI file, an imaging center billed a global lumbar MRI (CPT 72148, $1,850) twice without a -26/-TC split, and catching it before mediation kept opposing counsel from poking holes in the demand.\n\nOpen to trying us on 1 messy medical bill packet next time one lands on your desk?\n\n– Jasmel\nJasmel Acosta · Medical Billing Miami Beach · 401 69th St, Miami Beach, FL 33141\n(786) 643-2099 · ${connectUrl} · Reply STOP to opt out`,
+      textContent: `${greeting}\n\nOne final check-in regarding your inquiry with Medical Billing Miami Beach. If your firm needs help organizing UB-04s, CMS-1500s, and EOBs into a clean billing summary, we are happy to discuss how we can support a sample matter.\n\nReply anytime if you would like to connect, and please avoid sending patient names or protected health information (PHI) over email.\n\n– Jasmel\nJasmel Acosta · Medical Billing Miami Beach · 401 69th St, Miami Beach, FL 33141\n(786) 643-2099 · ${connectUrl}\n${textOptOut}`,
     };
   }
 
   return {
     subject: orgName
-      ? `20 denied claims scenario (${orgName.toLowerCase()})`
-      : "targeting 98% clean claims (+30% recovery scenario)",
+      ? `checking in on your billing review (${orgName.toLowerCase()})`
+      : "checking in on your medical billing inquiry",
     htmlContent: `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.58;color:#222222;max-width:580px;">
       <p style="margin:0 0 14px;">${greeting}</p>
-      <p style="margin:0 0 14px;">Last quick note before I close my file: in an illustrative 4-provider South Florida clinic scenario, tightening NCCI/modifier scrubbing inside the existing EHR ($0 setup) targets a 98% clean-claim rate and up to 30% revenue recovery.</p>
-      <p style="margin:0 0 16px;">Whenever you want to test our U.S. AAPC-certified fulfillment team on 20 denied claims for free, want me to send over our 1-page BAA?</p>
-      <p style="margin:0;">– Jasmel<br/><span style="color:#555555;font-size:13px;">Jasmel Acosta · Medical Billing Miami Beach<br/>401 69th St, Miami Beach, FL 33141 · (786) 643-2099 · <a href="${connectUrl}" style="color:#1155cc;">call, text, or grab 15m</a> · Reply STOP to opt out</span></p>
+      <p style="margin:0 0 14px;">One final check-in before closing your inquiry file. Whenever your practice wants a second set of eyes on denied claims, payer follow-up, or coding workflows inside your current EHR, we are glad to talk through options.</p>
+      <p style="margin:0 0 16px;">Reply anytime to start a conversation, and please do not include patient names or protected health information (PHI) in email.</p>
+      <p style="margin:0;">– Jasmel<br/><span style="color:#555555;font-size:13px;">Jasmel Acosta · Medical Billing Miami Beach<br/>401 69th St, Miami Beach, FL 33141 · (786) 643-2099 · <a href="${connectUrl}" style="color:#1155cc;">contact options</a> · ${htmlOptOut}</span></p>
     </div>`,
-    textContent: `${greeting}\n\nLast quick note before I close my file: in an illustrative 4-provider South Florida clinic scenario, tightening NCCI/modifier scrubbing inside the existing EHR ($0 setup) targets a 98% clean-claim rate and up to 30% revenue recovery.\n\nWhenever you want to test our U.S. AAPC-certified fulfillment team on 20 denied claims for free, want me to send over our 1-page BAA?\n\n– Jasmel\nJasmel Acosta · Medical Billing Miami Beach · 401 69th St, Miami Beach, FL 33141\n(786) 643-2099 · ${connectUrl} · Reply STOP to opt out`,
+    textContent: `${greeting}\n\nOne final check-in before closing your inquiry file. Whenever your practice wants a second set of eyes on denied claims, payer follow-up, or coding workflows inside your current EHR, we are glad to talk through options.\n\nReply anytime to start a conversation, and please do not include patient names or protected health information (PHI) in email.\n\n– Jasmel\nJasmel Acosta · Medical Billing Miami Beach · 401 69th St, Miami Beach, FL 33141\n(786) 643-2099 · ${connectUrl}\n${textOptOut}`,
   };
 }
 
 export function buildProspectConfirmationEmail({
   fullName,
   orgName,
-  email = "",
   inquiryType = "provider-consultation",
 }) {
   const isAttorney = inquiryType === "attorney-pilot";
   const hubHtml = buildFiveOptionConnectHubHtml({
     audience: isAttorney ? "attorney" : "provider",
-    email,
   });
 
   if (isAttorney) {
     return {
-      subject: "Got your note — Legal Billing Chronology Pilot | Jasmel (MBMB)",
+      subject: "We received your inquiry — Legal Billing Support | Medical Billing Miami Beach",
       htmlContent: `
 <!DOCTYPE html>
 <html lang="en">
-<head><meta charset="UTF-8" /><title>MBMB Legal Billing Pilot</title></head>
+<head><meta charset="UTF-8" /><title>MBMB Legal Billing Inquiry</title></head>
 <body style="margin:0;padding:0;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#0f172a;">
   <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#f8fafc;padding:26px 12px;">
     <tr>
@@ -569,10 +597,10 @@ export function buildProspectConfirmationEmail({
           <tr>
             <td style="padding:24px 28px;font-size:15px;line-height:1.65;color:#1e293b;">
               <p style="margin:0 0 14px;">Hi <strong>${fullName}</strong>,</p>
-              <p style="margin:0 0 14px;">Got your inquiry for <strong>${orgName || "your legal team"}</strong>. Our U.S. AAPC-certified coders prepare source-linked medical billing chronologies, plain-English CPT/ICD-10 translations, and EOB duplicate/balance reconciliations in <strong>72 hours</strong>.</p>
+              <p style="margin:0 0 14px;">We received your inquiry for <strong>${orgName || "your legal team"}</strong> regarding medical billing chronology and EOB reconciliation support. We will review your request and follow up to discuss scope and timing.</p>
               ${hubHtml}
               <p style="margin:0 0 14px;font-size:13px;color:#475569;background-color:#fffbeb;border:1px solid #fde68a;padding:10px 14px;border-radius:8px;">
-                <strong>Privacy Reminder:</strong> Please do not attach unencrypted PHI to email—we will establish an NDA/BAA and encrypted upload link first.
+                <strong>Privacy Reminder:</strong> Please do not attach patient names or protected health information (PHI) to email.
               </p>
               <p style="margin:18px 0 0;font-size:14px;color:#0f172a;">Talk soon,<br/><strong>Jasmel Acosta</strong><br/>Medical Billing Miami Beach · 401 69th St, Miami Beach, FL 33141 · (786) 643-2099</p>
             </td>
@@ -587,11 +615,11 @@ export function buildProspectConfirmationEmail({
   }
 
   return {
-    subject: "Got your note — Free 48-Hr Billing Audit | Jasmel (MBMB)",
+    subject: "We received your inquiry — Medical Billing Miami Beach",
     htmlContent: `
 <!DOCTYPE html>
 <html lang="en">
-<head><meta charset="UTF-8" /><title>MBMB Provider Audit</title></head>
+<head><meta charset="UTF-8" /><title>MBMB Provider Inquiry</title></head>
 <body style="margin:0;padding:0;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#0f172a;">
   <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#f8fafc;padding:26px 12px;">
     <tr>
@@ -600,10 +628,10 @@ export function buildProspectConfirmationEmail({
           <tr>
             <td style="padding:24px 28px;font-size:15px;line-height:1.65;color:#1e293b;">
               <p style="margin:0 0 14px;">Hi <strong>${fullName}</strong>,</p>
-              <p style="margin:0 0 14px;">Got your inquiry for <strong>${orgName || "your practice"}</strong>. Our U.S. AAPC-certified coders + AI pre-submission check work directly inside your existing EHR ($0 setup, <strong>5.6%–10% of collected cash only</strong>).</p>
+              <p style="margin:0 0 14px;">We received your inquiry for <strong>${orgName || "your practice"}</strong>. Our Miami Beach team works directly inside your existing EHR to support claim submission, denial follow-up, and billing review.</p>
               ${hubHtml}
               <p style="margin:0 0 14px;font-size:13px;color:#475569;background-color:#fffbeb;border:1px solid #fde68a;padding:10px 14px;border-radius:8px;">
-                <strong>HIPAA Reminder:</strong> Please do not send patient names or PHI via unencrypted email—all protected records are exchanged only after our BAA is signed.
+                <strong>Privacy Reminder:</strong> Please do not send patient names or protected health information (PHI) via email.
               </p>
               <p style="margin:18px 0 0;font-size:14px;color:#0f172a;">Talk soon,<br/><strong>Jasmel Acosta</strong><br/>Medical Billing Miami Beach · 401 69th St, Miami Beach, FL 33141 · (786) 643-2099</p>
             </td>
