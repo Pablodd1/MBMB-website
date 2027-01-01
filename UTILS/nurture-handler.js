@@ -1,9 +1,19 @@
 import { NextResponse } from "next/server";
 import connect from "./connect";
-import { buildDay7CaseStudyEmail, sendBrevoTransactional } from "./email";
+import {
+  cancelLegacyScheduledSendsForSuppressed,
+  isEmailOrDomainSuppressed,
+  runDueDay3FollowUps,
+} from "./day3-handler";
+import {
+  buildDay7CaseStudyEmail,
+  cancelResendScheduledEmail,
+  sendBrevoTransactional,
+} from "./email";
 import { classifyLeadForNurture } from "./nurture-policy";
 import {
   buildHttpsOptOutUrl,
+  buildListUnsubscribeHeaders,
   getOptOutSecret,
   normalizeEmail,
   verifyBearerSecret,
@@ -23,6 +33,7 @@ export async function runNurtureCron(
   {
     connectFn = connect,
     sendFn = sendBrevoTransactional,
+    cancelFn = cancelResendScheduledEmail,
     env = process.env,
     nowMs = Date.now(),
   } = {},
@@ -79,6 +90,21 @@ export async function runNurtureCron(
     const db = client.db(env.MBMB || "mbmb");
     const leadsCol = db.collection("mbmb_leads");
     const suppressCol = db.collection("mbmb_suppressions");
+
+    // Cancel any legacy provider-scheduled sends for suppressed emails/domains first.
+    const cancelSummary = await cancelLegacyScheduledSendsForSuppressed(db, {
+      cancelFn,
+      env,
+      nowMs,
+    });
+
+    // Execute due DB-queued Day-3 follow-ups with execution-time suppression checks.
+    const day3Summary = await runDueDay3FollowUps({
+      connectFn: async () => client,
+      sendFn,
+      env,
+      nowMs,
+    });
 
     const suppressionDocs = await suppressCol.find({}).toArray();
     const suppressedEmails = new Set();
@@ -175,9 +201,8 @@ export async function runNurtureCron(
         continue;
       }
 
-      // Re-check suppression collection after claim to close race window
-      const liveSuppressed = await suppressCol.findOne({ email });
-      if (liveSuppressed) {
+      // Re-check BOTH email and domain suppression (and unsubscribed flag) after claim
+      if (await isEmailOrDomainSuppressed(db, email)) {
         skippedSuppressedCount += 1;
         continue;
       }
@@ -198,10 +223,7 @@ export async function runNurtureCron(
         htmlContent: note.htmlContent,
         textContent: note.textContent,
         tags: ["mbmb-day7-followup"],
-        headers: {
-          "List-Unsubscribe": `<${optOutUrl}>`,
-          "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
-        },
+        headers: buildListUnsubscribeHeaders({ httpsOptOutUrl: optOutUrl }),
         replyTo: {
           email: "jasmel@medicalbillingmb.com",
           name: "Jasmel Acosta",
@@ -229,10 +251,12 @@ export async function runNurtureCron(
       ok: true,
       provider: "resend",
       checked: leads.length,
+      day3SentCount: day3Summary.sentCount || 0,
       day7SentCount,
       routedForReviewCount,
       skippedSuppressedCount,
       skippedSpamCount,
+      canceledScheduledCount: cancelSummary.canceledCount || 0,
     });
   } catch {
     console.error("Day-7 nurture cron execution error");

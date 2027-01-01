@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import { register } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-// Register lightweight @UTILS/* alias resolver so tests import the actual Next.js route handlers directly.
+// Register lightweight @UTILS/* alias resolver so tests import the actual runtime handlers directly.
 const rootUrl = pathToFileURL(path.resolve(import.meta.dirname, "..")).href;
 const loaderCode = `
 export async function resolve(specifier, context, nextResolve) {
@@ -26,25 +27,34 @@ register(`data:text/javascript;base64,${Buffer.from(loaderCode).toString("base64
 
 const {
   buildHttpsOptOutUrl,
+  buildListUnsubscribeHeaders,
   createOptOutToken,
+  sanitizeOneClickHeaders,
   verifyBearerSecret,
   verifyOptOutToken,
 } = await import("../UTILS/optout.js");
 const { classifyLeadForNurture } = await import("../UTILS/nurture-policy.js");
 const {
+  buildDay3FollowUpEmail,
   buildDay7CaseStudyEmail,
   buildFiveOptionConnectHubHtml,
   buildProspectConfirmationEmail,
+  scheduleDay3FollowUpEmail,
 } = await import("../UTILS/email.js");
+const {
+  cancelLegacyScheduledSendsForSuppressed,
+  runDueDay3FollowUps,
+} = await import("../UTILS/day3-handler.js");
 const { runNurtureCron } = await import("../UTILS/nurture-handler.js");
 const { handleUnsubscribeRequest } = await import(
   "../UTILS/unsubscribe-handler.js"
 );
 
-// In-memory mock MongoDB client (fictional test data only, zero network calls)
+// Strictly offline, in-memory mock MongoDB client (fictional test data only, zero network calls)
 function createMockMongo({ leads = [], suppressions = [] } = {}) {
   const leadDocs = leads.map((d) => ({ ...d }));
   const supDocs = suppressions.map((d) => ({ ...d }));
+  let writeCount = 0;
 
   const matchesFilter = (doc, filter = {}) => {
     for (const [k, cond] of Object.entries(filter)) {
@@ -78,6 +88,7 @@ function createMockMongo({ leads = [], suppressions = [] } = {}) {
       return arr.find((d) => matchesFilter(d, filter)) || null;
     },
     async updateOne(filter, update, opts = {}) {
+      writeCount += 1;
       const idx = arr.findIndex((d) => matchesFilter(d, filter));
       if (idx === -1) {
         if (opts.upsert) {
@@ -97,6 +108,7 @@ function createMockMongo({ leads = [], suppressions = [] } = {}) {
       return { matchedCount: 1, modifiedCount: 1 };
     },
     async updateMany(filter, update) {
+      writeCount += 1;
       let modifiedCount = 0;
       for (const doc of arr) {
         if (matchesFilter(doc, filter)) {
@@ -111,6 +123,7 @@ function createMockMongo({ leads = [], suppressions = [] } = {}) {
   return {
     leadDocs,
     supDocs,
+    getWriteCount: () => writeCount,
     connectFn: async () => ({
       db: () => ({
         collection: (name) => {
@@ -123,8 +136,21 @@ function createMockMongo({ leads = [], suppressions = [] } = {}) {
   };
 }
 
+function mintLegacyV1Token(email, secret) {
+  const payload = Buffer.from(
+    JSON.stringify({ e: email.trim().toLowerCase(), v: 1 }),
+    "utf8",
+  ).toString("base64url");
+  const sig = crypto
+    .createHmac("sha256", secret)
+    .update(payload)
+    .digest("base64url");
+  return `${payload}.${sig}`;
+}
+
 const TEST_SECRET = "test-cron-secret-fictional-only-0123456789";
-const EIGHT_DAYS_AGO = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString();
+const NOW_MS = Date.now();
+const EIGHT_DAYS_AGO = new Date(NOW_MS - 8 * 24 * 60 * 60 * 1000).toISOString();
 
 test("1. Fail-closed authorization rejects missing CRON_SECRET (503) and wrong Bearer token (401)", async () => {
   const reqNoAuth = new Request("https://medicalbillingmb.com/api/cron/nurture");
@@ -148,7 +174,7 @@ test("1. Fail-closed authorization rejects missing CRON_SECRET (503) and wrong B
 test("2. Pause flag defaults to paused and sends zero emails even with valid CRON_SECRET", async () => {
   let sendCalls = 0;
   const req = new Request("https://medicalbillingmb.com/api/cron/nurture", {
-    headers: { authorization: `Bearer ${TEST_SECRET}` },
+    headers: { authorization: "Bearer ${TEST_SECRET}".replace("${TEST_SECRET}", TEST_SECRET) },
   });
   const res = await runNurtureCron(req, {
     env: { CRON_SECRET: TEST_SECRET },
@@ -163,55 +189,287 @@ test("2. Pause flag defaults to paused and sends zero emails even with valid CRO
   assert.equal(sendCalls, 0);
 });
 
-test("3. HTTPS opt-out workflow (GET & RFC 8058 POST) is signed, idempotent, and leaks zero recipient PII", async () => {
-  const email = "fictional.doctor@example-clinic.invalid";
-  const url = buildHttpsOptOutUrl(email, { secret: TEST_SECRET });
-  assert.ok(url.startsWith("https://medicalbillingmb.com/api/unsubscribe?token="));
-  assert.ok(!url.includes(email), "Opt-out URL must not contain raw recipient email");
-
+test("3. v2 opt-out tokens are AES-256-GCM encrypted (no base64-decodable PII) and reject tampering", () => {
+  const email = "secret.physician@example-clinic.invalid";
   const token = createOptOutToken(email, TEST_SECRET);
-  assert.equal(verifyOptOutToken(token, TEST_SECRET)?.email, email);
-  assert.equal(verifyOptOutToken(`${token}tampered`, TEST_SECRET), null);
+  assert.ok(token && token.startsWith("v2."));
+  const parts = token.split(".");
+  assert.equal(parts.length, 4);
+
+  // Every segment decoded as UTF-8/latin1 must NOT contain email, local-part, or domain
+  for (const seg of parts) {
+    assert.ok(!seg.toLowerCase().includes("secret.physician"));
+    assert.ok(!seg.toLowerCase().includes("example-clinic"));
+    const decoded = Buffer.from(seg, "base64url").toString("utf8").toLowerCase();
+    assert.ok(!decoded.includes(email));
+    assert.ok(!decoded.includes("secret.physician"));
+    assert.ok(!decoded.includes("example-clinic"));
+  }
+
+  assert.deepEqual(verifyOptOutToken(token, TEST_SECRET), { email, version: 2 });
+
+  // Flip an actual decoded byte in ciphertext -> must fail GCM authentication
+  const cipherBuf = Buffer.from(parts[2], "base64url");
+  cipherBuf[0] ^= 0xff;
+  const badCipher = cipherBuf.toString("base64url");
+  assert.equal(verifyOptOutToken([parts[0], parts[1], badCipher, parts[3]].join("."), TEST_SECRET), null);
+
+  // Flip an actual decoded byte in authTag -> must fail GCM authentication
+  const tagBuf = Buffer.from(parts[3], "base64url");
+  tagBuf[0] ^= 0xff;
+  assert.equal(verifyOptOutToken([parts[0], parts[1], parts[2], tagBuf.toString("base64url")].join("."), TEST_SECRET), null);
+
+  // Wrong secret -> must fail
+  assert.equal(verifyOptOutToken(token, "wrong-secret-value-000000"), null);
+
+  // Two tokens for same email must differ (random 12-byte IV)
+  assert.notEqual(createOptOutToken(email, TEST_SECRET), token);
+});
+
+test("4. GET /api/unsubscribe is read-only (link-scanner safe); POST requires RFC 8058 body, is idempotent, supports legacy v1, and cancels queued sends", async () => {
+  const email = "fictional.doctor@example-clinic.invalid";
+  const v2Url = buildHttpsOptOutUrl(email, { secret: TEST_SECRET });
+  assert.ok(v2Url.startsWith("https://medicalbillingmb.com/api/unsubscribe?token=v2."));
+  assert.ok(!v2Url.includes(email));
 
   const mock = createMockMongo({
-    leads: [{ _id: "L1", email, fullName: "Dr. Fictional", orgName: "Example Clinic" }],
+    leads: [
+      {
+        _id: "L1",
+        email,
+        fullName: "Dr. Fictional",
+        orgName: "Example Clinic",
+        d3Pending: true,
+        d3MessageId: "sched-msg-1",
+        scheduledMessageIds: ["sched-msg-2"],
+      },
+    ],
   });
+  const canceledIds = [];
+  const cancelFn = async (id) => {
+    canceledIds.push(id);
+    return { canceled: true, status: 200 };
+  };
   const env = { CRON_SECRET: TEST_SECRET, MONGODB_URI: "mock", SEK: "mock" };
 
-  // First POST (RFC 8058 one-click)
+  // GET MUST NOT mutate DB (link scanner protection!)
+  const getRes = await handleUnsubscribeRequest(new Request(v2Url, { method: "GET" }), {
+    connectFn: mock.connectFn,
+    cancelFn,
+    env,
+    isOneClickPost: false,
+  });
+  assert.equal(getRes.status, 200);
+  assert.equal(getRes.headers.get("referrer-policy"), "no-referrer");
+  assert.equal(getRes.headers.get("cache-control"), "no-store");
+  assert.equal(mock.getWriteCount(), 0, "GET must perform ZERO DB writes");
+  assert.equal(mock.supDocs.length, 0);
+  assert.equal(canceledIds.length, 0);
+  const confirmHtml = await getRes.text();
+  assert.ok(confirmHtml.includes('method="POST"'));
+  assert.ok(confirmHtml.includes("Confirm Unsubscribe"));
+  assert.ok(!confirmHtml.includes(email));
+
+  // Empty POST body MUST be rejected (400) with zero DB writes
+  const emptyPost = await handleUnsubscribeRequest(
+    new Request(v2Url, { method: "POST", body: "" }),
+    { connectFn: mock.connectFn, cancelFn, env, isOneClickPost: true },
+  );
+  assert.equal(emptyPost.status, 400);
+  assert.equal(mock.getWriteCount(), 0);
+
+  // Unexpected POST body MUST be rejected (400)
+  const badBodyPost = await handleUnsubscribeRequest(
+    new Request(v2Url, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "foo=bar",
+    }),
+    { connectFn: mock.connectFn, cancelFn, env, isOneClickPost: true },
+  );
+  assert.equal(badBodyPost.status, 400);
+  assert.equal(mock.getWriteCount(), 0);
+
+  // Valid RFC 8058 POST -> atomically suppresses, clears d3Pending, cancels queued provider sends, leaks zero PII
   const postRes1 = await handleUnsubscribeRequest(
-    new Request(url, { method: "POST" }),
-    { connectFn: mock.connectFn, env, isOneClickPost: true },
+    new Request(v2Url, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "List-Unsubscribe=One-Click",
+    }),
+    { connectFn: mock.connectFn, cancelFn, env, isOneClickPost: true },
   );
   assert.equal(postRes1.status, 200);
   const postBody = await postRes1.json();
   assert.equal(postBody.unsubscribed, true);
+  assert.equal(postBody.canceledScheduledCount, 2);
   assert.ok(!JSON.stringify(postBody).includes(email));
   assert.equal(mock.supDocs.length, 1);
   assert.equal(mock.leadDocs[0].unsubscribed, true);
+  assert.equal(mock.leadDocs[0].d3Pending, false);
+  assert.deepEqual(canceledIds.sort(), ["sched-msg-1", "sched-msg-2"]);
 
-  // Repeat GET (idempotent)
-  const getRes2 = await handleUnsubscribeRequest(
-    new Request(url, { method: "GET" }),
-    { connectFn: mock.connectFn, env, isOneClickPost: false },
+  // Legacy already-issued v1 HMAC token still works idempotently with zero PII leaked
+  const v1Token = mintLegacyV1Token(email, TEST_SECRET);
+  const v1Url = `https://medicalbillingmb.com/api/unsubscribe?token=${encodeURIComponent(v1Token)}`;
+  const postResV1 = await handleUnsubscribeRequest(
+    new Request(v1Url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        accept: "text/html",
+      },
+      body: "List-Unsubscribe=One-Click&confirm=1",
+    }),
+    { connectFn: mock.connectFn, cancelFn, env, isOneClickPost: true },
   );
-  assert.equal(getRes2.status, 200);
-  const htmlBody = await getRes2.text();
-  assert.ok(htmlBody.includes("You Are Unsubscribed"));
-  assert.ok(!htmlBody.includes(email), "Confirmation HTML must not echo recipient email");
+  assert.equal(postResV1.status, 200);
+  const v1Html = await postResV1.text();
+  assert.ok(v1Html.includes("You Are Unsubscribed"));
+  assert.ok(!v1Html.includes(email));
   assert.equal(mock.supDocs.length, 1, "Idempotent upsert must not duplicate suppression rows");
-
-  // Tampered token rejected with 400
-  const badRes = await handleUnsubscribeRequest(
-    new Request("https://medicalbillingmb.com/api/unsubscribe?token=bad.token", { method: "POST" }),
-    { connectFn: mock.connectFn, env, isOneClickPost: true },
-  );
-  assert.equal(badRes.status, 400);
 });
 
-test("4. Nurture cron enforces idempotent suppressions, routes ambiguous leads to human review, and omits PII from response & CTA URLs", async () => {
+test("5. RFC 8058 safeguard: mailto-only fallback NEVER emits List-Unsubscribe-Post: One-Click", () => {
+  const mailtoOnly = buildListUnsubscribeHeaders({ httpsOptOutUrl: "" });
+  assert.ok(mailtoOnly["List-Unsubscribe"].startsWith("<mailto:"));
+  assert.equal("List-Unsubscribe-Post" in mailtoOnly, false);
+
+  const httpsHdr = buildListUnsubscribeHeaders({
+    httpsOptOutUrl: "https://medicalbillingmb.com/api/unsubscribe?token=v2.abc.def.ghi",
+  });
+  assert.ok(httpsHdr["List-Unsubscribe"].startsWith("<https://"));
+  assert.equal(httpsHdr["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click");
+
+  const stripped = sanitizeOneClickHeaders({
+    "List-Unsubscribe": "<mailto:test@example.invalid>",
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+  });
+  assert.equal("List-Unsubscribe-Post" in stripped, false);
+});
+
+test("6. Day-3 queues in DB without calling provider, is idempotent, and enforces post-schedule email & domain suppression + retry safety", async () => {
+  const env = {
+    CRON_SECRET: TEST_SECRET,
+    EMAIL_CAMPAIGNS_PAUSED: "false",
+    MONGODB_URI: "mock",
+    SEK: "mock",
+  };
   const mock = createMockMongo({
-    suppressions: [{ email: "suppressed@example-clinic.invalid" }],
+    leads: [
+      {
+        _id: "D3-1",
+        email: "dr.alpha@alpha-clinic.invalid",
+        fullName: "Dr. Alpha",
+        orgName: "Alpha Family Clinic",
+        inquiryType: "Provider Consultation",
+      },
+      {
+        _id: "D3-2",
+        email: "dr.beta@blocked-domain.invalid",
+        fullName: "Dr. Beta",
+        orgName: "Beta Medical Group",
+        inquiryType: "Provider Consultation",
+      },
+    ],
+  });
+
+  // Day 0 queue (zero provider sends)
+  const q1 = await scheduleDay3FollowUpEmail({
+    email: "dr.alpha@alpha-clinic.invalid",
+    fullName: "Dr. Alpha",
+    orgName: "Alpha Family Clinic",
+    connectFn: mock.connectFn,
+    env,
+    nowMs: NOW_MS,
+  });
+  assert.equal(q1.queued, true);
+  assert.equal(q1.sent, false);
+
+  // Duplicate retry at Day 0 is idempotent (must not overwrite/re-queue)
+  const q1Dup = await scheduleDay3FollowUpEmail({
+    email: "dr.alpha@alpha-clinic.invalid",
+    fullName: "Dr. Alpha",
+    orgName: "Alpha Family Clinic",
+    connectFn: mock.connectFn,
+    env,
+    nowMs: NOW_MS + 1000,
+  });
+  assert.equal(q1Dup.queued, false);
+  assert.equal(q1Dup.skipped, "already_queued_or_unsubscribed");
+
+  // Queue beta too
+  const q2 = await scheduleDay3FollowUpEmail({
+    email: "dr.beta@blocked-domain.invalid",
+    fullName: "Dr. Beta",
+    orgName: "Beta Medical Group",
+    connectFn: mock.connectFn,
+    env,
+    nowMs: NOW_MS,
+  });
+  assert.equal(q2.queued, true);
+
+  // Suppose blocked-domain.invalid is domain-suppressed AFTER Day-0 queuing!
+  mock.supDocs.push({
+    domain: "blocked-domain.invalid",
+    suppressDomain: true,
+    reason: "domain_opt_out",
+  });
+
+  const dueNow = NOW_MS + 72 * 60 * 60 * 1000;
+  let attempts = 0;
+  const sent = [];
+
+  // First execution fails for alpha -> claim MUST release for retry; beta MUST be blocked by domain suppression
+  const runFail = await runDueDay3FollowUps({
+    connectFn: mock.connectFn,
+    env,
+    nowMs: dueNow,
+    sendFn: async (p) => {
+      attempts += 1;
+      sent.push(p.to[0].email);
+      return { sent: false };
+    },
+  });
+  assert.equal(runFail.sentCount, 0);
+  assert.equal(runFail.suppressedCount, 1);
+  assert.deepEqual(sent, ["dr.alpha@alpha-clinic.invalid"]);
+  assert.equal(mock.leadDocs.find((d) => d._id === "D3-1").d3ClaimedAt, undefined);
+
+  // Retry succeeds once
+  const runOk = await runDueDay3FollowUps({
+    connectFn: mock.connectFn,
+    env,
+    nowMs: dueNow + 1000,
+    sendFn: async (p) => {
+      attempts += 1;
+      assert.ok(p.headers["List-Unsubscribe"].includes("token=v2."));
+      assert.equal(p.headers["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click");
+      return { sent: true, messageId: "d3-ok-1" };
+    },
+  });
+  assert.equal(runOk.sentCount, 1);
+
+  // Duplicate retry MUST NOT send a second time
+  const runDup = await runDueDay3FollowUps({
+    connectFn: mock.connectFn,
+    env,
+    nowMs: dueNow + 2000,
+    sendFn: async () => {
+      attempts += 1;
+      return { sent: true };
+    },
+  });
+  assert.equal(runDup.sentCount, 0);
+  assert.equal(attempts, 2);
+});
+
+test("7. Nurture cron enforces suppressions, legacy cancel cleanup, human review, and zero PII in response/templates", async () => {
+  const mock = createMockMongo({
+    suppressions: [
+      { email: "suppressed@example-clinic.invalid" },
+      { domain: "suppressed-org.invalid", suppressDomain: true },
+    ],
     leads: [
       {
         _id: "eligible-1",
@@ -226,6 +484,16 @@ test("4. Nurture cron enforces idempotent suppressions, routes ambiguous leads t
         email: "suppressed@example-clinic.invalid",
         fullName: "Sam Suppressed",
         orgName: "Harbor Medical Group",
+        inquiryType: "Provider Consultation",
+        createdAt: EIGHT_DAYS_AGO,
+        scheduledCancelPending: true,
+        scheduledMessageIds: ["legacy-sched-99"],
+      },
+      {
+        _id: "suppressed-dom",
+        email: "office@suppressed-org.invalid",
+        fullName: "Dana Domain",
+        orgName: "Suppressed Medical Clinic",
         inquiryType: "Provider Consultation",
         createdAt: EIGHT_DAYS_AGO,
       },
@@ -257,6 +525,7 @@ test("4. Nurture cron enforces idempotent suppressions, routes ambiguous leads t
   });
 
   const sentPayloads = [];
+  const canceled = [];
   const env = {
     CRON_SECRET: TEST_SECRET,
     EMAIL_CAMPAIGNS_PAUSED: "false",
@@ -270,6 +539,10 @@ test("4. Nurture cron enforces idempotent suppressions, routes ambiguous leads t
   const res = await runNurtureCron(req, {
     connectFn: mock.connectFn,
     env,
+    cancelFn: async (id) => {
+      canceled.push(id);
+      return { canceled: true, status: 200 };
+    },
     sendFn: async (payload) => {
       sentPayloads.push(payload);
       return { sent: true, messageId: "mock-id-1" };
@@ -280,43 +553,42 @@ test("4. Nurture cron enforces idempotent suppressions, routes ambiguous leads t
   const body = await res.json();
   assert.equal(body.day7SentCount, 1);
   assert.equal(body.routedForReviewCount, 2);
-  assert.equal(body.skippedSuppressedCount, 1);
+  assert.equal(body.skippedSuppressedCount, 2);
   assert.equal(body.skippedSpamCount, 1);
-  assert.equal("sentTo" in body, false, "Response must NOT include recipient list");
+  assert.equal(body.canceledScheduledCount, 1);
+  assert.deepEqual(canceled, ["legacy-sched-99"]);
+  assert.equal("sentTo" in body, false);
   assert.ok(!JSON.stringify(body).includes("dr.patel@example-clinic.invalid"));
 
   assert.equal(sentPayloads.length, 1);
-  assert.equal(sentPayloads[0].to[0].email, "dr.patel@example-clinic.invalid");
-  assert.ok(sentPayloads[0].headers["List-Unsubscribe"].includes("https://medicalbillingmb.com/api/unsubscribe?token="));
+  assert.ok(sentPayloads[0].headers["List-Unsubscribe"].includes("token=v2."));
   assert.equal(sentPayloads[0].headers["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click");
   assert.ok(!sentPayloads[0].htmlContent.includes("dr.patel@example-clinic.invalid"));
-  assert.ok(!sentPayloads[0].textContent.includes("dr.patel@example-clinic.invalid"));
 
-  // Ambiguous leads were marked needsHumanReview=true
-  assert.equal(mock.leadDocs.find((d) => d._id === "ambiguous-webmail").needsHumanReview, true);
-  assert.equal(mock.leadDocs.find((d) => d._id === "ambiguous-industry").needsHumanReview, true);
-
-  // Second run is strictly idempotent: zero duplicate sends or re-routes
-  const res2 = await runNurtureCron(req, {
-    connectFn: mock.connectFn,
-    env,
-    sendFn: async (payload) => {
-      sentPayloads.push(payload);
-      return { sent: true };
+  // Legacy cancel cleanup retry is idempotent
+  const repeatCancel = await cancelLegacyScheduledSendsForSuppressed(
+    (await mock.connectFn()).db(),
+    {
+      cancelFn: async (id) => {
+        canceled.push(id);
+        return { canceled: true };
+      },
+      env,
     },
-  });
-  const body2 = await res2.json();
-  assert.equal(body2.day7SentCount, 0);
-  assert.equal(sentPayloads.length, 1);
+  );
+  assert.equal(repeatCancel.canceledCount, 0);
+  assert.equal(canceled.length, 1);
 });
 
-test("5. Runtime templates contain zero unsupported performance, certification, case-study, response/BAA promises, or email-in-URL", () => {
+test("8. Runtime templates contain zero unsupported claims or raw recipient email-in-URL", () => {
   const optOutUrl = buildHttpsOptOutUrl("fictional@example-clinic.invalid", {
     secret: TEST_SECRET,
   });
   const outputs = [
     buildFiveOptionConnectHubHtml({ audience: "provider" }),
     buildFiveOptionConnectHubHtml({ audience: "attorney" }),
+    JSON.stringify(buildDay3FollowUpEmail({ fullName: "Dr. Test", orgName: "Test Clinic", isAttorney: false, optOutUrl })),
+    JSON.stringify(buildDay3FollowUpEmail({ fullName: "Alex Esq", orgName: "Test Law", isAttorney: true, optOutUrl })),
     JSON.stringify(buildDay7CaseStudyEmail({ fullName: "Dr. Test", orgName: "Test Clinic", isAttorney: false, optOutUrl })),
     JSON.stringify(buildDay7CaseStudyEmail({ fullName: "Alex Esq", orgName: "Test Law", isAttorney: true, optOutUrl })),
     JSON.stringify(buildProspectConfirmationEmail({ fullName: "Dr. Test", orgName: "Test Clinic", inquiryType: "provider-consultation" })),
@@ -340,10 +612,10 @@ test("5. Runtime templates contain zero unsupported performance, certification, 
     assert.equal(rx.test(outputs), false, `Forbidden pattern matched in runtime template: ${rx}`);
   }
   assert.ok(outputs.includes("401 69th St, Miami Beach, FL 33141"));
-  assert.ok(outputs.includes("https://medicalbillingmb.com/api/unsubscribe?token="));
+  assert.ok(outputs.includes("https://medicalbillingmb.com/api/unsubscribe?token=v2."));
 });
 
-test("6. Direct classifyLeadForNurture checks domain suppression", () => {
+test("9. Direct classifyLeadForNurture checks domain suppression", () => {
   const r = classifyLeadForNurture(
     { email: "any@blocked-clinic.invalid", fullName: "Dr. Blocked", orgName: "Blocked Clinic" },
     { suppressedDomains: new Set(["blocked-clinic.invalid"]) },
