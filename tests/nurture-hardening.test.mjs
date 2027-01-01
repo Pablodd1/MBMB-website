@@ -420,7 +420,7 @@ test("6. Day-3 queues in DB without calling provider, is idempotent, and enforce
   let attempts = 0;
   const sent = [];
 
-  // First execution fails for alpha -> claim MUST release for retry; beta MUST be blocked by domain suppression
+  // First execution fails with definite pre-accept 429 for alpha -> claim MUST release for retry; beta MUST be blocked by domain suppression
   const runFail = await runDueDay3FollowUps({
     connectFn: mock.connectFn,
     env,
@@ -428,7 +428,7 @@ test("6. Day-3 queues in DB without calling provider, is idempotent, and enforce
     sendFn: async (p) => {
       attempts += 1;
       sent.push(p.to[0].email);
-      return { sent: false };
+      return { sent: false, status: 429, retryable: true, providerAccepted: false };
     },
   });
   assert.equal(runFail.sentCount, 0);
@@ -621,4 +621,344 @@ test("9. Direct classifyLeadForNurture checks domain suppression", () => {
     { suppressedDomains: new Set(["blocked-clinic.invalid"]) },
   );
   assert.equal(r.decision, "skip_suppressed");
+});
+
+test("10. REGRESSION: POST unsubscribe 503 failure durably persists scheduledCancelPending and retries cleanly", async () => {
+  const email = "repro.doctor@example-clinic.invalid";
+  const url = buildHttpsOptOutUrl(email, { secret: TEST_SECRET });
+  const mock = createMockMongo({
+    leads: [
+      {
+        _id: "REPRO-1",
+        email,
+        fullName: "Dr. Repro",
+        orgName: "Repro Clinic",
+        d3MessageId: "legacy-503-id",
+      },
+    ],
+  });
+  const env = { CRON_SECRET: TEST_SECRET, MONGODB_URI: "mock", SEK: "mock" };
+
+  // First cancel fails with 503
+  let postCalls = 0;
+  const postRes = await handleUnsubscribeRequest(
+    new Request(url, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "List-Unsubscribe=One-Click",
+    }),
+    {
+      connectFn: mock.connectFn,
+      env,
+      isOneClickPost: true,
+      cancelFn: async () => {
+        postCalls += 1;
+        return { canceled: false, status: 503 };
+      },
+    },
+  );
+  assert.equal(postRes.status, 200);
+  const body = await postRes.json();
+  assert.equal(body.unsubscribed, true);
+  assert.equal(body.canceledScheduledCount, 0);
+  assert.equal(body.pendingCancelCount, 1);
+  assert.equal(postCalls, 1);
+
+  // Durable marker MUST already be persisted
+  assert.equal(mock.supDocs.length, 1);
+  assert.equal(mock.leadDocs[0].scheduledCancelPending, true);
+  assert.deepEqual(mock.leadDocs[0].pendingCancelMessageIds, ["legacy-503-id"]);
+
+  // Subsequent cleanup MUST call cancelFn exactly 1 time and clear pending marker
+  const retryCalls = [];
+  const cleanup = await cancelLegacyScheduledSendsForSuppressed(
+    (await mock.connectFn()).db(),
+    {
+      env,
+      cancelFn: async (id) => {
+        retryCalls.push(id);
+        return { canceled: true, status: 200 };
+      },
+    },
+  );
+  assert.deepEqual(retryCalls, ["legacy-503-id"]);
+  assert.equal(cleanup.canceledCount, 1);
+  assert.equal(cleanup.failedCount, 0);
+  assert.equal(mock.leadDocs[0].scheduledCancelPending, false);
+  assert.deepEqual(mock.leadDocs[0].pendingCancelMessageIds, []);
+  assert.deepEqual(mock.leadDocs[0].canceledMessageIds, ["legacy-503-id"]);
+});
+
+test("11. Partial cancel failure preserves succeeded IDs and retries only remaining IDs", async () => {
+  const email = "partial@example-clinic.invalid";
+  const url = buildHttpsOptOutUrl(email, { secret: TEST_SECRET });
+  const mock = createMockMongo({
+    leads: [
+      {
+        _id: "PART-1",
+        email,
+        scheduledMessageIds: ["id-ok-1", "id-fail-2"],
+      },
+    ],
+  });
+  const env = { CRON_SECRET: TEST_SECRET, MONGODB_URI: "mock", SEK: "mock" };
+
+  await handleUnsubscribeRequest(
+    new Request(url, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "List-Unsubscribe=One-Click",
+    }),
+    {
+      connectFn: mock.connectFn,
+      env,
+      isOneClickPost: true,
+      cancelFn: async (id) =>
+        id === "id-ok-1"
+          ? { canceled: true, status: 200 }
+          : { canceled: false, status: 503 },
+    },
+  );
+
+  assert.equal(mock.leadDocs[0].scheduledCancelPending, true);
+  assert.deepEqual(mock.leadDocs[0].canceledMessageIds, ["id-ok-1"]);
+  assert.deepEqual(mock.leadDocs[0].pendingCancelMessageIds, ["id-fail-2"]);
+
+  const retried = [];
+  await cancelLegacyScheduledSendsForSuppressed(
+    (await mock.connectFn()).db(),
+    {
+      env,
+      cancelFn: async (id) => {
+        retried.push(id);
+        return { canceled: true, status: 200 };
+      },
+    },
+  );
+  assert.deepEqual(retried, ["id-fail-2"]);
+  assert.equal(mock.leadDocs[0].scheduledCancelPending, false);
+  assert.deepEqual(mock.leadDocs[0].canceledMessageIds.sort(), ["id-fail-2", "id-ok-1"]);
+});
+
+test("12. Interrupted process (thrown error mid-cancel) preserves durable pending marker for recovery", async () => {
+  const email = "crash@example-clinic.invalid";
+  const url = buildHttpsOptOutUrl(email, { secret: TEST_SECRET });
+  const mock = createMockMongo({
+    leads: [{ _id: "CRASH-1", email, d3MessageId: "msg-crash-1" }],
+  });
+  const env = { CRON_SECRET: TEST_SECRET, MONGODB_URI: "mock", SEK: "mock" };
+
+  await handleUnsubscribeRequest(
+    new Request(url, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "List-Unsubscribe=One-Click",
+    }),
+    {
+      connectFn: mock.connectFn,
+      env,
+      isOneClickPost: true,
+      cancelFn: async () => {
+        // Assert durable marker was persisted BEFORE provider call even started
+        assert.equal(mock.leadDocs[0].scheduledCancelPending, true);
+        assert.deepEqual(mock.leadDocs[0].pendingCancelMessageIds, ["msg-crash-1"]);
+        throw new Error("Simulated socket hangup");
+      },
+    },
+  );
+  assert.equal(mock.leadDocs[0].scheduledCancelPending, true);
+
+  const recovered = [];
+  await cancelLegacyScheduledSendsForSuppressed(
+    (await mock.connectFn()).db(),
+    {
+      env,
+      cancelFn: async (id) => {
+        recovered.push(id);
+        return { canceled: true, status: 200 };
+      },
+    },
+  );
+  assert.deepEqual(recovered, ["msg-crash-1"]);
+  assert.equal(mock.leadDocs[0].scheduledCancelPending, false);
+});
+
+test("13. Reconciles unflagged legacy suppressed leads including domain suppressions", async () => {
+  const mock = createMockMongo({
+    suppressions: [{ domain: "blocked-org.invalid", suppressDomain: true }],
+    leads: [
+      {
+        _id: "DOM-1",
+        email: "office@blocked-org.invalid",
+        scheduledMessageIds: ["dom-sched-1"],
+      },
+      {
+        _id: "UNSUB-1",
+        email: "past@other-clinic.invalid",
+        unsubscribed: true,
+        d3MessageId: "unsub-sched-2",
+      },
+      {
+        _id: "OK-1",
+        email: "active@active-clinic.invalid",
+        d3MessageId: "keep-active-3",
+      },
+    ],
+  });
+  const canceled = [];
+  const res = await cancelLegacyScheduledSendsForSuppressed(
+    (await mock.connectFn()).db(),
+    {
+      env: { RESEND_API_KEY: "mock" },
+      cancelFn: async (id) => {
+        canceled.push(id);
+        return { canceled: true, status: 200 };
+      },
+    },
+  );
+  assert.equal(res.canceledCount, 2);
+  assert.deepEqual(canceled.sort(), ["dom-sched-1", "unsub-sched-2"]);
+  assert.equal(mock.leadDocs.find((d) => d._id === "OK-1").canceledMessageIds, undefined);
+});
+
+test("14. Cancellation-only mode runs while campaigns remain paused with zero marketing sends", async () => {
+  const mock = createMockMongo({
+    suppressions: [{ domain: "paused-dom.invalid", suppressDomain: true }],
+    leads: [
+      {
+        _id: "P1",
+        email: "dr@paused-dom.invalid",
+        scheduledMessageIds: ["paused-cancel-1"],
+      },
+      {
+        _id: "P2",
+        email: "eligible@good-clinic.invalid",
+        fullName: "Good Doctor",
+        orgName: "Good Clinic",
+        inquiryType: "Provider Consultation",
+        createdAt: EIGHT_DAYS_AGO,
+        d3Pending: true,
+        d3DueAt: new Date(NOW_MS - 1000).toISOString(),
+      },
+    ],
+  });
+  let sendCalls = 0;
+  const canceled = [];
+  const req = new Request("https://medicalbillingmb.com/api/cron/nurture?mode=cancel-only", {
+    headers: { authorization: `Bearer ${TEST_SECRET}` },
+  });
+  const res = await runNurtureCron(req, {
+    connectFn: mock.connectFn,
+    env: { CRON_SECRET: TEST_SECRET, MONGODB_URI: "mock", SEK: "mock" }, // EMAIL_CAMPAIGNS_PAUSED omitted => paused
+    sendFn: async () => {
+      sendCalls += 1;
+      return { sent: true };
+    },
+    cancelFn: async (id) => {
+      canceled.push(id);
+      return { canceled: true, status: 200 };
+    },
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.paused, true);
+  assert.equal(body.mode, "cancel_only");
+  assert.equal(body.day3SentCount, 0);
+  assert.equal(body.day7SentCount, 0);
+  assert.equal(body.canceledScheduledCount, 1);
+  assert.equal(sendCalls, 0);
+  assert.deepEqual(canceled, ["paused-cancel-1"]);
+});
+
+test("15. Ambiguous/response-loss outcomes and stale claims do NOT blindly resend (Day-3 & Day-7)", async () => {
+  const staleIso = new Date(NOW_MS - 20 * 60 * 1000).toISOString();
+  const mock = createMockMongo({
+    leads: [
+      {
+        _id: "AMB-D3",
+        email: "d3.timeout@example-clinic.invalid",
+        fullName: "Dr. Timeout",
+        orgName: "Timeout Clinic",
+        inquiryType: "Provider Consultation",
+        d3Pending: true,
+        d3DueAt: new Date(NOW_MS - 1000).toISOString(),
+      },
+      {
+        _id: "STALE-D3",
+        email: "d3.stale@example-clinic.invalid",
+        fullName: "Dr. Stale",
+        orgName: "Stale Clinic",
+        inquiryType: "Provider Consultation",
+        d3Pending: true,
+        d3DueAt: new Date(NOW_MS - 1000).toISOString(),
+        d3ClaimedAt: staleIso,
+      },
+      {
+        _id: "AMB-D7",
+        email: "d7.504@example-clinic.invalid",
+        fullName: "Dr. FiveOhFour",
+        orgName: "Gateway Clinic",
+        inquiryType: "Provider Consultation",
+        createdAt: EIGHT_DAYS_AGO,
+      },
+      {
+        _id: "STALE-D7",
+        email: "d7.stale@example-clinic.invalid",
+        fullName: "Dr. StaleSeven",
+        orgName: "StaleSeven Clinic",
+        inquiryType: "Provider Consultation",
+        createdAt: EIGHT_DAYS_AGO,
+        d7ClaimedAt: staleIso,
+      },
+    ],
+  });
+  const env = {
+    CRON_SECRET: TEST_SECRET,
+    EMAIL_CAMPAIGNS_PAUSED: "false",
+    MONGODB_URI: "mock",
+    SEK: "mock",
+  };
+  let sendCalls = 0;
+  const req = new Request("https://medicalbillingmb.com/api/cron/nurture", {
+    headers: { authorization: `Bearer ${TEST_SECRET}` },
+  });
+
+  // First run: Day-3 throws timeout, Day-7 returns 504; both stale claims quarantined
+  const r1 = await runNurtureCron(req, {
+    connectFn: mock.connectFn,
+    env,
+    nowMs: NOW_MS,
+    sendFn: async (p) => {
+      sendCalls += 1;
+      if (p.to[0].email === "d3.timeout@example-clinic.invalid") {
+        throw new Error("ETIMEDOUT after request left host");
+      }
+      return { sent: false, status: 504 };
+    },
+  });
+  const b1 = await r1.json();
+  assert.equal(b1.ambiguousCount, 2);
+  assert.equal(b1.staleClaimsForReviewCount, 2);
+  assert.equal(sendCalls, 2);
+  assert.equal(mock.leadDocs.find((d) => d._id === "AMB-D3").d3Status, "needs_reconciliation");
+  assert.ok(mock.leadDocs.find((d) => d._id === "AMB-D3").d3ClaimedAt);
+  assert.equal(mock.leadDocs.find((d) => d._id === "AMB-D7").d7Status, "needs_reconciliation");
+  assert.ok(mock.leadDocs.find((d) => d._id === "AMB-D7").d7ClaimedAt);
+  assert.equal(mock.leadDocs.find((d) => d._id === "STALE-D3").reviewReason, "stale_claim_needs_reconciliation");
+  assert.equal(mock.leadDocs.find((d) => d._id === "STALE-D7").reviewReason, "stale_claim_needs_reconciliation");
+
+  // Second run MUST send ZERO emails (no blind resend of ambiguous or stale claims!)
+  const r2 = await runNurtureCron(req, {
+    connectFn: mock.connectFn,
+    env,
+    nowMs: NOW_MS + 60_000,
+    sendFn: async () => {
+      sendCalls += 1;
+      return { sent: true };
+    },
+  });
+  const b2 = await r2.json();
+  assert.equal(b2.day3SentCount, 0);
+  assert.equal(b2.day7SentCount, 0);
+  assert.equal(sendCalls, 2);
 });

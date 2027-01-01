@@ -291,20 +291,28 @@ export async function sendBrevoTransactional({
 
       if (!res.ok) {
         const errorText = await res.text();
-        console.warn("Resend SMTP API error:", res.status, errorText);
+        console.warn("Resend SMTP API error:", res.status);
         return {
           sent: false,
           provider: "resend",
           status: res.status,
+          retryable: res.status === 429,
+          providerAccepted: false,
           error: errorText,
         };
       }
 
       const data = await res.json();
       return { sent: true, provider: "resend", messageId: data?.id };
-    } catch (error) {
-      console.error("Resend send exception:", error);
-      return { sent: false, provider: "resend", error: error.message };
+    } catch {
+      console.error("Resend send exception");
+      return {
+        sent: false,
+        provider: "resend",
+        outcome: "unknown",
+        retryable: false,
+        error: "network_or_response_error",
+      };
     }
   }
 

@@ -27,12 +27,38 @@ function renderHtml(title, bodyHtml, status = 200) {
   );
 }
 
+export function collectLeadCancelIds(lead = {}) {
+  const alreadyCanceled = new Set(
+    Array.isArray(lead?.canceledMessageIds)
+      ? lead.canceledMessageIds.filter(Boolean).map(String)
+      : [],
+  );
+  const allIds = new Set();
+  if (lead?.d3MessageId) allIds.add(String(lead.d3MessageId));
+  if (Array.isArray(lead?.scheduledMessageIds)) {
+    for (const id of lead.scheduledMessageIds) {
+      if (id) allIds.add(String(id));
+    }
+  }
+  if (Array.isArray(lead?.pendingCancelMessageIds)) {
+    for (const id of lead.pendingCancelMessageIds) {
+      if (id) allIds.add(String(id));
+    }
+  }
+  const pendingIds = [...allIds].filter((id) => !alreadyCanceled.has(id));
+  return {
+    alreadyCanceled: [...alreadyCanceled],
+    pendingIds,
+  };
+}
+
 /**
  * Safe two-step opt-out handler:
  * - GET is strictly READ-ONLY (renders a confirmation POST form so link scanners cannot mutate state).
  * - POST validates RFC 8058 body ("List-Unsubscribe=One-Click") or explicit form confirmation ("confirm=1"),
- *   atomically & idempotently records suppression, clears pending Day-3 jobs, and cancels any stored
- *   provider-scheduled email IDs. Never echoes or logs recipient PII.
+ *   atomically & idempotently records suppression, durably marks pending cancellations BEFORE calling
+ *   the provider cancel API, and preserves every succeeded/failed ID independently for retry.
+ *   Never echoes or logs recipient PII.
  */
 export async function handleUnsubscribeRequest(
   req,
@@ -141,50 +167,97 @@ export async function handleUnsubscribeRequest(
 
     const leadsCol = db.collection("mbmb_leads");
     const matchedLeads = await leadsCol.find({ email }).toArray();
-    const pendingMessageIds = new Set();
+
+    // Step 1: Durably persist unsubscribed=true AND scheduledCancelPending=true + pendingCancelMessageIds
+    // BEFORE invoking any external provider cancel call (survives 5xx, timeouts, or mid-process crashes).
+    const leadPlans = [];
     for (const lead of matchedLeads) {
-      if (lead?.d3MessageId) pendingMessageIds.add(String(lead.d3MessageId));
-      if (Array.isArray(lead?.scheduledMessageIds)) {
-        for (const id of lead.scheduledMessageIds) {
-          if (id) pendingMessageIds.add(String(id));
-        }
-      }
-    }
-
-    await leadsCol.updateMany(
-      { email },
-      {
-        $set: {
-          unsubscribed: true,
-          unsubscribedAt: nowIso,
-          d3Pending: false,
+      const { alreadyCanceled, pendingIds } = collectLeadCancelIds(lead);
+      await leadsCol.updateOne(
+        { _id: lead._id },
+        {
+          $set: {
+            unsubscribed: true,
+            unsubscribedAt: nowIso,
+            d3Pending: false,
+            scheduledCancelPending: pendingIds.length > 0,
+            pendingCancelMessageIds: pendingIds,
+            canceledMessageIds: alreadyCanceled,
+          },
         },
-      },
-    );
-
-    let canceledScheduledCount = 0;
-    const canceledIds = [];
-    for (const msgId of pendingMessageIds) {
-      try {
-        const res = await cancelFn(msgId, env);
-        if (res?.canceled) {
-          canceledScheduledCount += 1;
-          canceledIds.push(msgId);
-        }
-      } catch {
-        // Suppression persistence remains authoritative even if provider cancel fails.
+      );
+      if (pendingIds.length > 0) {
+        leadPlans.push({
+          leadId: lead._id,
+          alreadyCanceled,
+          pendingIds,
+          prevAttempts: Number(lead.scheduledCancelAttempts || 0),
+        });
       }
     }
-    if (canceledIds.length > 0) {
+
+    // Fallback: ensure any lead row matching email added concurrently is still marked unsubscribed
+    if (matchedLeads.length === 0) {
       await leadsCol.updateMany(
         { email },
         {
           $set: {
-            scheduledCancelCheckedAt: nowIso,
-            canceledMessageIds: canceledIds,
+            unsubscribed: true,
+            unsubscribedAt: nowIso,
+            d3Pending: false,
           },
         },
       );
+    }
+
+    // Step 2: Best-effort provider cancellation per lead, persisting progress after EACH message ID
+    // so successful cancellations are never lost if a later call fails or throws.
+    let canceledScheduledCount = 0;
+    let pendingCancelCount = 0;
+
+    for (const plan of leadPlans) {
+      const canceledSet = new Set(plan.alreadyCanceled);
+      const remainingSet = new Set(plan.pendingIds);
+      let hadFailure = false;
+      let attempts = plan.prevAttempts;
+
+      for (const msgId of plan.pendingIds) {
+        attempts += 1;
+        let canceled = false;
+        try {
+          const res = await cancelFn(msgId, env);
+          canceled = res?.canceled === true;
+        } catch {
+          canceled = false;
+        }
+
+        if (canceled) {
+          canceledSet.add(msgId);
+          remainingSet.delete(msgId);
+          canceledScheduledCount += 1;
+        } else {
+          hadFailure = true;
+        }
+
+        // Persist incrementally after each call (durable against mid-loop interruption).
+        await leadsCol.updateOne(
+          { _id: plan.leadId },
+          {
+            $set: {
+              canceledMessageIds: [...canceledSet],
+              pendingCancelMessageIds: [...remainingSet],
+              scheduledCancelPending: remainingSet.size > 0,
+              scheduledCancelCheckedAt: new Date().toISOString(),
+              scheduledCancelAttempts: attempts,
+              ...(hadFailure
+                ? { scheduledCancelLastErrorAt: new Date().toISOString() }
+                : {}),
+            },
+          },
+        );
+      }
+
+      pendingCancelCount += remainingSet.size;
     }
 
     const wantsHtml = (req.headers.get("accept") || "")
@@ -199,7 +272,12 @@ export async function handleUnsubscribeRequest(
     }
 
     return NextResponse.json(
-      { ok: true, unsubscribed: true, canceledScheduledCount },
+      {
+        ok: true,
+        unsubscribed: true,
+        canceledScheduledCount,
+        pendingCancelCount,
+      },
       { status: 200, headers: SECURITY_HEADERS },
     );
   } catch {
