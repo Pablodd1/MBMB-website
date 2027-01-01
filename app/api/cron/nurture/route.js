@@ -1,6 +1,12 @@
 import connect from "@UTILS/connect";
-import { buildDay7CaseStudyEmail, sendBrevoTransactional } from "@UTILS/email";
+import {
+  buildDay7CaseStudyEmail,
+  isBotOrSpamSubmission,
+  sendBrevoTransactional,
+} from "@UTILS/email";
 import { NextResponse } from "next/server";
+
+const FREE_WEBMAIL_RE = /@(gmail|googlemail|yahoo|ymail|hotmail|outlook|live|msn|aol|icloud|me|mac|gmx|mail|proton|protonmail|comcast|att|bellsouth)\./i;
 
 export const dynamic = "force-dynamic";
 const EMAIL_CAMPAIGNS_PAUSED = process.env.EMAIL_CAMPAIGNS_PAUSED !== "false";
@@ -61,6 +67,16 @@ export async function GET(req) {
         email.includes("jasmel")
       )
         continue;
+
+      const spamCheck = isBotOrSpamSubmission({
+        fullName: c.fullName || "",
+        email,
+        phone: c.phone || "",
+        orgName: c.orgName || "",
+        message: c.message || "",
+      });
+      if (spamCheck.isSpam) continue;
+      if (FREE_WEBMAIL_RE.test(email) && !String(c.orgName || "").trim()) continue;
 
       const createdAt = c.createdAt ? new Date(c.createdAt).getTime() : 0;
       if (!createdAt) continue;

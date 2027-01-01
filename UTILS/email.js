@@ -118,9 +118,12 @@ export function isBotOrSpamSubmission({
 
   if (
     DISPOSABLE_OR_TEST_DOMAINS.has(domain) ||
-    /(hedgestoneadvisors\.com|panelready\.co|trustedvirtualteam\.com)/i.test(domain)
+    /(hedgestoneadvisors\.com|panelready\.co|trustedvirtualteam\.com|ldmechanical\.com)/i.test(domain)
   ) {
     return { isSpam: true, reason: "disposable_or_vendor_domain" };
+  }
+  if (/\.(nl|de|ru|cn|hu|pl|fr|it|br|in|jp|cz|sk|ro|ua|tr|vn|id)$/i.test(domain)) {
+    return { isSpam: true, reason: "non_us_foreign_domain" };
   }
   if ((localPart.match(/\./g) || []).length >= 4) {
     return { isSpam: true, reason: "dotted_bot_email" };
