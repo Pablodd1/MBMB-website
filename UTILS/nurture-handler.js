@@ -1,9 +1,21 @@
 import { NextResponse } from "next/server";
 import connect from "./connect";
-import { buildDay7CaseStudyEmail, sendBrevoTransactional } from "./email";
+import {
+  cancelLegacyScheduledSendsForSuppressed,
+  classifySendOutcome,
+  isEmailOrDomainSuppressed,
+  quarantineStaleClaims,
+  runDueDay3FollowUps,
+} from "./day3-handler";
+import {
+  buildDay7CaseStudyEmail,
+  cancelResendScheduledEmail,
+  sendBrevoTransactional,
+} from "./email";
 import { classifyLeadForNurture } from "./nurture-policy";
 import {
   buildHttpsOptOutUrl,
+  buildListUnsubscribeHeaders,
   getOptOutSecret,
   normalizeEmail,
   verifyBearerSecret,
@@ -23,6 +35,7 @@ export async function runNurtureCron(
   {
     connectFn = connect,
     sendFn = sendBrevoTransactional,
+    cancelFn = cancelResendScheduledEmail,
     env = process.env,
     nowMs = Date.now(),
   } = {},
@@ -43,11 +56,52 @@ export async function runNurtureCron(
     );
   }
 
+  let cancelOnlyMode = false;
+  try {
+    cancelOnlyMode =
+      new URL(req.url).searchParams.get("mode") === "cancel-only";
+  } catch {
+    cancelOnlyMode = false;
+  }
+
   const isPaused = env.EMAIL_CAMPAIGNS_PAUSED !== "false";
-  if (isPaused) {
+  if (isPaused || cancelOnlyMode) {
+    // Allow safe cancellation-only reconciliation while marketing sends remain completely paused.
+    if (env.MONGODB_URI && env.SEK) {
+      try {
+        const client = await connectFn();
+        const db = client.db(env.MBMB || "mbmb");
+        const cancelSummary = await cancelLegacyScheduledSendsForSuppressed(db, {
+          cancelFn,
+          env,
+          nowMs,
+        });
+        return NextResponse.json({
+          ok: true,
+          paused: isPaused,
+          mode: "cancel_only",
+          provider: "resend",
+          day3SentCount: 0,
+          day7SentCount: 0,
+          canceledScheduledCount: cancelSummary.canceledCount,
+          failedCancelCount: cancelSummary.failedCount,
+          reconciledLeadsCount: cancelSummary.reconciledLeadsCount,
+          message: isPaused
+            ? "Email nurture campaigns are paused (cancellation-only reconciliation ran)."
+            : "Cancellation-only reconciliation complete.",
+        });
+      } catch {
+        console.error("Cancel-only reconciliation error");
+        return NextResponse.json(
+          { ok: false, error: "Internal cancel-only reconciliation error." },
+          { status: 500 },
+        );
+      }
+    }
     return NextResponse.json({
       ok: true,
-      paused: true,
+      paused: isPaused,
+      ...(cancelOnlyMode ? { mode: "cancel_only" } : {}),
       provider: "resend",
       message: "Email nurture campaigns are paused.",
     });
@@ -80,6 +134,21 @@ export async function runNurtureCron(
     const leadsCol = db.collection("mbmb_leads");
     const suppressCol = db.collection("mbmb_suppressions");
 
+    // Cancel any legacy provider-scheduled sends for suppressed emails/domains first.
+    const cancelSummary = await cancelLegacyScheduledSendsForSuppressed(db, {
+      cancelFn,
+      env,
+      nowMs,
+    });
+
+    // Execute due DB-queued Day-3 follow-ups with execution-time suppression checks.
+    const day3Summary = await runDueDay3FollowUps({
+      connectFn: async () => client,
+      sendFn,
+      env,
+      nowMs,
+    });
+
     const suppressionDocs = await suppressCol.find({}).toArray();
     const suppressedEmails = new Set();
     const suppressedDomains = new Set();
@@ -89,6 +158,15 @@ export async function runNurtureCron(
         suppressedDomains.add(String(s.domain).trim().toLowerCase());
       }
     }
+
+    // Quarantine stale Day-7 claims before scanning eligible leads (no blind resend).
+    const staleDay7ClaimsCount = await quarantineStaleClaims(leadsCol, {
+      claimField: "d7ClaimedAt",
+      sentField: "d7SentAt",
+      statusField: "d7Status",
+      ambiguousField: "d7AmbiguousAt",
+      nowMs,
+    });
 
     const leads = await leadsCol
       .find({
@@ -105,6 +183,7 @@ export async function runNurtureCron(
     let routedForReviewCount = 0;
     let skippedSuppressedCount = 0;
     let skippedSpamCount = 0;
+    let ambiguousCount = 0;
     const nowIso = new Date(nowMs).toISOString();
 
     for (const c of leads) {
@@ -175,9 +254,8 @@ export async function runNurtureCron(
         continue;
       }
 
-      // Re-check suppression collection after claim to close race window
-      const liveSuppressed = await suppressCol.findOne({ email });
-      if (liveSuppressed) {
+      // Re-check BOTH email and domain suppression (and unsubscribed flag) after claim
+      if (await isEmailOrDomainSuppressed(db, email)) {
         skippedSuppressedCount += 1;
         continue;
       }
@@ -192,36 +270,65 @@ export async function runNurtureCron(
         optOutUrl,
       });
 
-      const sendRes = await sendFn({
-        to: [{ email, ...(c.fullName ? { name: c.fullName } : {}) }],
-        subject: note.subject,
-        htmlContent: note.htmlContent,
-        textContent: note.textContent,
-        tags: ["mbmb-day7-followup"],
-        headers: {
-          "List-Unsubscribe": `<${optOutUrl}>`,
-          "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
-        },
-        replyTo: {
-          email: "jasmel@medicalbillingmb.com",
-          name: "Jasmel Acosta",
-        },
-      });
+      let sendRes = null;
+      let thrownErr = null;
+      try {
+        sendRes = await sendFn({
+          to: [{ email, ...(c.fullName ? { name: c.fullName } : {}) }],
+          subject: note.subject,
+          htmlContent: note.htmlContent,
+          textContent: note.textContent,
+          tags: ["mbmb-day7-followup"],
+          headers: buildListUnsubscribeHeaders({ httpsOptOutUrl: optOutUrl }),
+          replyTo: {
+            email: "jasmel@medicalbillingmb.com",
+            name: "Jasmel Acosta",
+          },
+        });
+      } catch (err) {
+        thrownErr = err;
+      }
 
-      if (sendRes?.sent) {
+      const outcome = classifySendOutcome(sendRes, thrownErr);
+      if (outcome.kind === "accepted") {
         await leadsCol.updateOne(
           { _id: c._id },
-          { $set: { d7SentAt: new Date(nowMs).toISOString() } },
+          {
+            $set: {
+              d7Status: "sent",
+              d7SentAt: new Date(nowMs).toISOString(),
+              ...(outcome.messageId ? { d7MessageId: outcome.messageId } : {}),
+            },
+          },
         );
         day7SentCount += 1;
-      } else {
+      } else if (outcome.kind === "definite_failure") {
         await leadsCol.updateOne(
           { _id: c._id },
           {
             $unset: { d7ClaimedAt: "" },
-            $set: { d7LastFailedAt: new Date(nowMs).toISOString() },
+            $set: {
+              d7Status: "retryable_failed",
+              d7LastFailedAt: new Date(nowMs).toISOString(),
+              d7LastFailureReason: outcome.reason,
+            },
           },
         );
+      } else {
+        // Ambiguous / timeout / 5xx / response-loss: keep claim locked (NO blind resend!)
+        await leadsCol.updateOne(
+          { _id: c._id },
+          {
+            $set: {
+              d7Status: "needs_reconciliation",
+              d7AmbiguousAt: new Date(nowMs).toISOString(),
+              d7LastFailureReason: outcome.reason,
+              needsHumanReview: true,
+              reviewReason: "ambiguous_send_outcome_check_provider",
+            },
+          },
+        );
+        ambiguousCount += 1;
       }
     }
 
@@ -229,10 +336,16 @@ export async function runNurtureCron(
       ok: true,
       provider: "resend",
       checked: leads.length,
+      day3SentCount: day3Summary.sentCount || 0,
       day7SentCount,
       routedForReviewCount,
       skippedSuppressedCount,
       skippedSpamCount,
+      ambiguousCount: (day3Summary.ambiguousCount || 0) + ambiguousCount,
+      staleClaimsForReviewCount:
+        (day3Summary.staleClaimsCount || 0) + staleDay7ClaimsCount,
+      canceledScheduledCount: cancelSummary.canceledCount || 0,
+      failedCancelCount: cancelSummary.failedCount || 0,
     });
   } catch {
     console.error("Day-7 nurture cron execution error");

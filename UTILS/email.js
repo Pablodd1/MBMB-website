@@ -7,7 +7,13 @@
  */
 
 import connect from "./connect";
-import { buildHttpsOptOutUrl } from "./optout";
+import {
+  buildHttpsOptOutUrl,
+  buildListUnsubscribeHeaders,
+  extractDomain,
+  normalizeEmail,
+  sanitizeOneClickHeaders,
+} from "./optout";
 
 const RESEND_API_URL = "https://api.resend.com/emails";
 const BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
@@ -218,18 +224,15 @@ export async function sendBrevoTransactional({
       const defaultHttpsUnsub =
         isFollowUp && !hasExplicitUnsub && toList.length === 1
           ? buildHttpsOptOutUrl(toList[0])
-          : null;
-      const mergedHeaders = {
+          : "";
+      const rawMergedHeaders = {
         ...(isFollowUp && !hasExplicitUnsub
-          ? {
-              "List-Unsubscribe": defaultHttpsUnsub
-                ? `<${defaultHttpsUnsub}>`
-                : `<mailto:jasmel@medicalbillingmb.com?subject=Unsubscribe>`,
-              "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
-            }
+          ? buildListUnsubscribeHeaders({ httpsOptOutUrl: defaultHttpsUnsub })
           : {}),
         ...(headers && typeof headers === "object" ? headers : {}),
       };
+      // RFC 8058 safeguard: strip List-Unsubscribe-Post if List-Unsubscribe lacks an https:// URI
+      const mergedHeaders = sanitizeOneClickHeaders(rawMergedHeaders);
 
       const resendPayload = {
         from: senderName ? `${senderName} <${cleanFrom}>` : cleanFrom,
@@ -288,20 +291,28 @@ export async function sendBrevoTransactional({
 
       if (!res.ok) {
         const errorText = await res.text();
-        console.warn("Resend SMTP API error:", res.status, errorText);
+        console.warn("Resend SMTP API error:", res.status);
         return {
           sent: false,
           provider: "resend",
           status: res.status,
+          retryable: res.status === 429,
+          providerAccepted: false,
           error: errorText,
         };
       }
 
       const data = await res.json();
       return { sent: true, provider: "resend", messageId: data?.id };
-    } catch (error) {
-      console.error("Resend send exception:", error);
-      return { sent: false, provider: "resend", error: error.message };
+    } catch {
+      console.error("Resend send exception");
+      return {
+        sent: false,
+        provider: "resend",
+        outcome: "unknown",
+        retryable: false,
+        error: "network_or_response_error",
+      };
     }
   }
 
@@ -444,32 +455,48 @@ export function buildFiveOptionConnectHubHtml({
   `;
 }
 
-export async function scheduleDay3FollowUpEmail({
-  email,
+export async function cancelResendScheduledEmail(
+  messageId,
+  env = process.env,
+) {
+  const cleanId = String(messageId || "").trim();
+  const apiKey = String(env.RESEND_API_KEY || "").trim();
+  if (!cleanId || !apiKey) {
+    return { canceled: false, reason: "missing_id_or_key" };
+  }
+  try {
+    const res = await fetch(
+      `${RESEND_API_URL}/${encodeURIComponent(cleanId)}/cancel`,
+      {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: "{}",
+      },
+    );
+    return { canceled: res.ok, status: res.status };
+  } catch {
+    return { canceled: false, reason: "network_error" };
+  }
+}
+
+export function buildDay3FollowUpEmail({
   fullName = "",
   orgName = "",
   isAttorney = false,
-}) {
-  if (process.env.EMAIL_CAMPAIGNS_PAUSED !== "false") {
-    return { sent: false, paused: true };
-  }
-  if (!email) return { sent: false };
-  // Guard: do not auto-schedule Day-3 follow-ups for free consumer webmail with no organization name (reduces bot-spray risk)
-  const dom = String(email).toLowerCase().split("@")[1] || "";
-  const isFreeWebmail = /^(gmail|yahoo|hotmail|outlook|aol|icloud|live|msn|gmx|mail|proton)\./i.test(dom);
-  if (isFreeWebmail && !String(orgName || "").trim()) {
-    return { sent: false, skipped: "unverified_free_webmail_no_org" };
-  }
+  optOutUrl = "",
+} = {}) {
   const firstName =
     String(fullName || "")
       .trim()
       .split(/\s+/)[0] || "";
   const greeting = firstName ? `Hi ${firstName},` : "Hi there,";
-  const scheduledAt = new Date(Date.now() + 70 * 60 * 60 * 1000).toISOString();
   const connectUrl = `https://medicalbillingmb.com/call-me?audience=${
     isAttorney ? "attorney" : "provider"
   }`;
-  const optOutUrl = buildHttpsOptOutUrl(email);
   const htmlOptOut = optOutUrl
     ? `<a href="${optOutUrl}" style="color:#555555;">Unsubscribe</a> or reply STOP`
     : "Reply STOP to opt out";
@@ -503,23 +530,94 @@ export async function scheduleDay3FollowUpEmail({
     ? `${greeting}\n\nFollowing up on your recent inquiry about medical billing chronology and EOB reconciliation support for legal teams.\n\nIf you would like to discuss scope, workflow, or a sample review, feel free to reply here or use the contact link below. Please do not include patient names or protected health information (PHI) in email.\n\n– Jasmel\nJasmel Acosta · Medical Billing Miami Beach · 401 69th St, Miami Beach, FL 33141\n(786) 643-2099 · ${connectUrl}\n${textOptOut}`
     : `${greeting}\n\nFollowing up on your recent medical billing inquiry. We work with South Florida practices to review claim denials, coding workflows, and payer follow-up inside their existing EHR.\n\nIf you would like to talk through your current billing setup or schedule a brief call, reply here or pick a time below. Please do not include patient names or protected health information (PHI) in email.\n\n– Jasmel\nJasmel Acosta · Medical Billing Miami Beach · 401 69th St, Miami Beach, FL 33141\n(786) 643-2099 · ${connectUrl}\n${textOptOut}`;
 
-  return sendBrevoTransactional({
-    to: [{ email, ...(fullName ? { name: fullName } : {}) }],
-    subject,
-    htmlContent,
-    textContent,
-    scheduledAt,
-    tags: ["mbmb-day3-followup"],
-    ...(optOutUrl
-      ? {
-          headers: {
-            "List-Unsubscribe": `<${optOutUrl}>`,
-            "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
-          },
-        }
-      : {}),
-    replyTo: { email: "Jasmel@medicalbillingmb.com", name: "Jasmel Acosta" },
-  });
+  return { subject, htmlContent, textContent };
+}
+
+/**
+ * Execution-time Day-3 scheduler: NEVER pushes a pre-scheduled email to Resend before send time.
+ * Records an idempotent pending job in MongoDB so suppressions/opt-outs (email OR domain) added
+ * between Day 0 and Day 3 are always enforced right before sending.
+ */
+export async function scheduleDay3FollowUpEmail({
+  email,
+  fullName = "",
+  orgName = "",
+  isAttorney = false,
+  connectFn = connect,
+  env = process.env,
+  nowMs = Date.now(),
+} = {}) {
+  if (env.EMAIL_CAMPAIGNS_PAUSED !== "false") {
+    return { sent: false, queued: false, paused: true };
+  }
+  const cleanEmail = normalizeEmail(email);
+  if (!cleanEmail || !cleanEmail.includes("@")) {
+    return { sent: false, queued: false, skipped: "invalid_email" };
+  }
+  const dom = extractDomain(cleanEmail);
+  const isFreeWebmail =
+    /^(gmail|yahoo|hotmail|outlook|aol|icloud|live|msn|gmx|mail|proton)\./i.test(
+      dom,
+    );
+  if (isFreeWebmail && !String(orgName || "").trim()) {
+    return {
+      sent: false,
+      queued: false,
+      skipped: "unverified_free_webmail_no_org",
+    };
+  }
+  if (!env.MONGODB_URI || !env.SEK) {
+    return { sent: false, queued: false, skipped: "missing_suppression_store" };
+  }
+
+  try {
+    const client = await connectFn();
+    const db = client.db(env.MBMB || "mbmb");
+    const suppressCol = db.collection("mbmb_suppressions");
+    const leadsCol = db.collection("mbmb_leads");
+
+    const emailSup = await suppressCol.findOne({ email: cleanEmail });
+    if (emailSup) {
+      return { sent: false, queued: false, skipped: "suppressed_email" };
+    }
+    if (dom) {
+      const domSup = await suppressCol.findOne({
+        domain: dom,
+        suppressDomain: true,
+      });
+      if (domSup) {
+        return { sent: false, queued: false, skipped: "suppressed_domain" };
+      }
+    }
+
+    const nowIso = new Date(nowMs).toISOString();
+    const dueAtIso = new Date(nowMs + 70 * 60 * 60 * 1000).toISOString();
+    const res = await leadsCol.updateOne(
+      {
+        email: cleanEmail,
+        d3QueuedAt: { $exists: false },
+        d3SentAt: { $exists: false },
+        unsubscribed: { $ne: true },
+      },
+      {
+        $set: {
+          d3Pending: true,
+          d3DueAt: dueAtIso,
+          d3QueuedAt: nowIso,
+          d3IsAttorney: Boolean(isAttorney),
+          d3FullName: String(fullName || "").trim(),
+          d3OrgName: String(orgName || "").trim(),
+        },
+      },
+    );
+
+    if (!res || res.modifiedCount === 0) {
+      return { sent: false, queued: false, skipped: "already_queued_or_unsubscribed" };
+    }
+    return { sent: false, queued: true, dueAt: dueAtIso };
+  } catch {
+    return { sent: false, queued: false, skipped: "queue_persistence_error" };
+  }
 }
 
 export function buildDay7CaseStudyEmail({
